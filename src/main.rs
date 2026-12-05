@@ -252,6 +252,9 @@ impl ApplicationHandler<UserEvent> for Shell {
                 self.webview = Some(w);
                 self.janela = Some(janela);
                 self.bandeja = bandeja::Bandeja::criar();
+                if self.bandeja.is_none() {
+                    self.backend.log("erro", "app", "Ícone da bandeja não criado — fechar a janela encerra o EliDisk.");
+                }
                 self.push_estado();
             }
             Err(e) => {

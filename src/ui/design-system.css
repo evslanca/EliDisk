@@ -99,6 +99,7 @@ button.feito { box-shadow: 0 0 0 2px var(--ds-ok), 0 6px 16px #00000059 !importa
 }
 @keyframes ds-pulsa { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.14); } }
 .sinoRotulo { color: var(--ds-suave); font-size: 12px; }
+.versaoTag { color: var(--ds-acento); font-weight: 700; }
 
 /* ---------- painel de notificações (drawer) ---------- */
 .fundoNotificacoes {

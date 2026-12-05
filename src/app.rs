@@ -424,6 +424,7 @@ impl Backend {
                 "avisos": self.registro.itens.iter().filter(|i| i.nivel == "aviso").count(),
             },
             "avisos": avisos,
+            "versao": env!("CARGO_PKG_VERSION"),
         })
     }
 

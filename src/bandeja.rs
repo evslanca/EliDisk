@@ -9,6 +9,33 @@ use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 use crate::UserEvent;
 
+/// GUID fixo do ícone: o Windows lembra a preferência do usuário
+/// (visível na barra vs. estourado no ^) por esta identidade entre execuções.
+const GUID_ELIDISK: u128 = 0xE11D_15C0_2026_0001_0000_0000_0000_E11D;
+
+/// Ícone procedural de reserva (32×32): quadrado ciano sobre fundo escuro.
+/// Usado se o PNG embutido não decodificar — nunca deixar a bandeja sem imagem.
+fn icone_fallback() -> Option<Icon> {
+    let tam = 32u32;
+    let mut rgba = vec![0u8; (tam * tam * 4) as usize];
+    let px = |x: u32, y: u32| ((y * tam + x) * 4) as usize;
+    for y in 2..30 {
+        for x in 2..30 {
+            let borda = x < 5 || x >= 27 || y < 5 || y >= 27;
+            let cor: [u8; 4] = if borda {
+                [34, 225, 255, 255] // ciano do tema
+            } else if (x as i32 - 16).abs() + (y as i32 - 16).abs() < 7 {
+                [61, 255, 154, 255] // losango central verde
+            } else {
+                [7, 25, 40, 255] // fundo escuro
+            };
+            let i = px(x, y);
+            rgba[i..i + 4].copy_from_slice(&cor);
+        }
+    }
+    Icon::from_rgba(rgba, tam, tam).ok()
+}
+
 /// Mantém o ícone vivo enquanto o app estiver aberto.
 pub struct Bandeja {
     tray: TrayIcon,
@@ -21,10 +48,13 @@ impl Bandeja {
         let menu = menu_para("", false, false);
         let mut builder = TrayIconBuilder::new()
             .with_id("elidisk")
+            .with_guid(GUID_ELIDISK)
             .with_menu(Box::new(menu))
             .with_tooltip("EliDisk")
             .with_menu_on_left_click(false);
-        if let Some(icone) = carregar_icone() {
+        // Ícone SEMPRE presente: sem imagem o Windows esconde o ícone da bandeja.
+        let icone = carregar_icone().or_else(icone_fallback);
+        if let Some(icone) = icone {
             builder = builder.with_icon(icone);
         }
         match builder.build() {

@@ -525,6 +525,8 @@ function mostrar(id) {
 // ---------- estado principal ----------
 function render(s) {
   estado = s;
+  const vs = $('versaoSidebar');
+  if (vs) vs.textContent = s.versao ? 'v' + s.versao : '';
   renderSino();
   renderAlertas(s);
   const logado = s.status === 'conectado' || s.status === 'montado';
@@ -628,7 +630,7 @@ function irParaTela(t) {
 }
 document.querySelectorAll('.nav').forEach((b) => b.addEventListener('click', () => irParaTela(b.dataset.tela)));
 
-$('lnkSobre').onclick = (e) => { e.preventDefault(); irParaTela('sobre'); };
+$('lnkSobre').onclick = (e) => { e.preventDefault(); abrirSobreModal(); };
 $('lnkTg').onclick = (e) => { e.preventDefault(); api.abrirLink('tg'); };
 document.querySelectorAll('.link[data-url]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); api.abrirUrl(a.dataset.url); }));
 
@@ -1717,6 +1719,38 @@ function renderDiag(el, d) {
 // =====================================================================
 // SOBRE
 // =====================================================================
+async function abrirSobreModal() {
+  const r = await chamarBruto(null, 'about');
+  if (!r.ok) { toast(r.error, 'erro'); return; }
+  const d = r.data;
+  const cont = d.contagens || {};
+  const chips = (arr) => (arr || []).map((c) => `<span class="chip">${esc(c.nome)} — ${esc(c.detalhe)}</span>`).join('');
+  const corpoHtml = `<p>${esc(d.descricao || '')}</p>
+    <div class="detalhe">Versão <b>${esc(d.versao || '')}</b> · ${esc(d.tecnologia || '')} · Licença ${esc(d.licenca || '')}</div>
+    <div class="chips">${chips(d.componentes)}</div>
+    <p class="dica">${cont.arquivos || 0} arquivo(s) · ${cont.pastas || 0} pasta(s) · ${cont.contas || 0} conta(s) · ${cont.bots || 0} bot(s)</p>
+    <div class="detalhe">Dados: ${esc(d.pastaDados || '')}<br>Índice: ${esc(d.indice || '')}<br>Registro: ${esc(d.registro || '')}</div>`;
+  const v = await abrirJanela({
+    titulo: `Sobre o EliDisk v${d.versao || ''}`,
+    corpoHtml,
+    botoes: [
+      { texto: 'Pasta de dados', tipo: 'sec', valor: 'dados' },
+      { texto: 'Registro', tipo: 'sec', valor: 'registro' },
+      { texto: 'Diagnóstico', tipo: 'sec', valor: 'diag' },
+      { texto: 'Fechar', tipo: 'prim', valor: 'ok' },
+    ],
+  });
+  if (v === 'dados') api.abrirDados();
+  else if (v === 'registro') api.abrirRegistro();
+  else if (v === 'diag') {
+    const diag = await chamar(null, 'diagnostico');
+    if (diag) {
+      const tmp = document.createElement('div');
+      renderDiag(tmp, diag);
+      await janelaInfo('Diagnóstico do ambiente', tmp.innerHTML);
+    }
+  }
+}
 async function carregarSobre() {
   const s = await chamar(null, 'about');
   if (!s) return;
