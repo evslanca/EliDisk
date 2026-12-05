@@ -1,0 +1,459 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EliDisk</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<aside class="lateral">
+  <div class="marca">
+    <img src="icon.png" alt="">
+    <div><b>EliDisk</b><small>Telegram como HD</small></div>
+  </div>
+  <div class="sinoBox">
+    <button id="btSino" class="sino" aria-label="Abrir notificaÃ§Ãµes" title="NotificaÃ§Ãµes e avisos importantes">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M13.7 20a2 2 0 0 1-3.4 0"/></svg>
+      <span id="sinoBadge" class="sinoBadge oculto">0</span>
+    </button>
+    <span class="sinoRotulo">NotificaÃ§Ãµes</span>
+  </div>
+  <nav>
+    <button class="nav ativo" data-tela="unidade">Unidade</button>
+    <button class="nav" data-tela="arquivos">Arquivos</button>
+    <button class="nav" data-tela="sync">Sincronizar</button>
+    <button class="nav" data-tela="ferramentas">Ferramentas</button>
+    <button class="nav" data-tela="opcoes">OpÃ§Ãµes</button>
+    <button class="nav" data-tela="registro">Registro</button>
+    <button class="nav" data-tela="sobre">Sobre</button>
+  </nav>
+  <div class="usuario" id="usuario"></div>
+  <footer>
+    <b>EliDisk</b> Â· Telegram como HD<br>
+    <a href="#" id="lnkSobre">Sobre</a> Â· <a href="#" id="lnkTg">Telegram</a>
+  </footer>
+</aside>
+
+<main>
+  <div id="alertasTopo" class="alertasTopo"></div>
+
+  <!-- Login: QR Code ou telefone -->
+  <section id="telaLogin" class="tela oculto">
+    <h1>Entrar no <span class="neon">Telegram</span></h1>
+    <p class="sub">Depois do login Ã© tudo automÃ¡tico: o canal privado <b>EliDisk</b> Ã© criado na sua conta e a unidade Ã© montada.</p>
+    <p class="erro-inline oculto" id="semChave">Esta cÃ³pia do EliDisk estÃ¡ incompleta (sem a chave do app). Baixe de novo pelo canal oficial.</p>
+    <div class="cartao oculto" id="passoReconectando">
+      <div class="tituloAjuda"><h2>Entrando na sua conta...</h2><button class="ajudaBtn" data-ajuda="reconexao" aria-label="Ajuda: entrando de novo">?</button></div>
+      <p class="dica" id="dicaReconectando">Usando o login salvo. NÃ£o precisa escanear de novo.</p>
+      <div class="barra"><i class="anda"></i></div>
+      <div class="acoes"><button class="sec" id="btOutraConta">Entrar com outra conta</button></div>
+    </div>
+    <div class="abas" id="abas">
+      <button class="aba ativo" data-aba="tel">Telefone (sem cÃ¢mera)</button>
+      <button class="aba" data-aba="qr">QR Code</button>
+    </div>
+    <div class="cartao qrcartao oculto" id="passoQr">
+      <div class="qrbox"><img id="qrImg" class="semQr" alt="QR Code de login" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"><div id="qrCarregando" class="qrcarr">Gerando QR Codeâ€¦</div></div>
+      <div>
+        <ol class="passos">
+          <li>Abra o <b>Telegram</b> num celular jÃ¡ conectado.</li>
+          <li>VÃ¡ em <b>ConfiguraÃ§Ãµes â†’ Dispositivos â†’ Conectar dispositivo</b>.</li>
+          <li>Aponte a cÃ¢mera para este QR Code.</li>
+        </ol>
+        <div class="acoes"><button class="sec" id="btQrAmpliar">Ampliar QR Code</button><button class="ajudaBtn" data-ajuda="qr-sem-celular" aria-label="Ajuda: QR Code neste PC">?</button></div>
+      </div>
+    </div>
+    <div class="cartao" id="passoTel">
+      <div class="tituloAjuda"><h2>Seu nÃºmero</h2><button class="ajudaBtn" data-ajuda="login-sem-celular" aria-label="Ajuda: entrar sem celular por perto">?</button></div>
+      <div class="info-inline">Sem cÃ¢mera por perto? O cÃ³digo pode chegar no <b>Telegram Desktop deste PC</b> â€” copie e cole na prÃ³xima tela.</div>
+      <label>Seu nÃºmero do Telegram (com DDD)<input id="tel" placeholder="+55 00 00000-0000" inputmode="tel" autocomplete="off"></label>
+      <p class="dica" id="telPrevia"></p>
+      <div class="acoes"><button class="prim" id="btCodigo">Enviar cÃ³digo</button></div>
+      <p class="dica">Modo demonstraÃ§Ã£o: qualquer nÃºmero serve e o cÃ³digo aceito Ã© <b>12345</b> (<b>00000</b> simula a senha de duas etapas).</p>
+    </div>
+    <div class="cartao oculto" id="passoCod">
+      <div class="tituloAjuda"><h2>CÃ³digo</h2><button class="ajudaBtn" data-ajuda="codigo-colar" aria-label="Ajuda: colar o cÃ³digo">?</button></div>
+      <p class="dica" id="dicaCod">Digite o cÃ³digo que chegou no Telegram (Desktop deste PC, celular ou outro aparelho).</p>
+      <label>CÃ³digo<input id="cod" inputmode="numeric" maxlength="8" placeholder="12345"></label>
+      <div class="acoes"><button class="prim" id="btEntrar">Entrar</button><button class="sec" id="btColarCod">Colar cÃ³digo copiado</button><button class="sec" id="btVoltarTel">Voltar</button></div>
+    </div>
+    <div class="cartao oculto" id="passoSenha">
+      <div class="tituloAjuda"><h2>VerificaÃ§Ã£o em duas etapas</h2><button class="ajudaBtn" data-ajuda="duas-etapas" aria-label="Ajuda: verificaÃ§Ã£o em duas etapas">?</button></div>
+      <p class="dica">Sua conta tem senha de duas etapas. Digite-a para concluir.</p>
+      <label>Senha da nuvem do Telegram<input id="senha" type="password" autocomplete="off"></label>
+      <div class="acoes"><button class="prim" id="btSenha">Confirmar</button></div>
+    </div>
+  </section>
+
+  <!-- Painel -->
+  <section id="telaUnidade" class="tela oculto">
+    <div class="disco" id="disco">
+      <div class="disco-icone"><img src="icon.png" alt=""></div>
+      <div class="disco-info">
+        <div class="tituloAjuda"><h1 id="discoTitulo">EliDisk</h1><button class="ajudaBtn" data-ajuda="unidade-geral" aria-label="Ajuda: a unidade EliDisk">?</button></div>
+        <p id="discoSub" class="sub">Desmontado</p>
+        <div class="barra"><i style="width:2%"></i></div>
+        <small id="discoUso">âˆž livre</small>
+      </div>
+      <div class="disco-acoes">
+        <label class="letra"><span class="rotuloTxt">Letra <button class="ajudaBtn" data-ajuda="unidade-letra" aria-label="Ajuda: letra da unidade">?</button></span><select id="letra"></select></label>
+        <button class="prim" id="btMontar">Montar unidade</button>
+        <button class="sec oculto" id="btAbrir">Abrir no Explorador</button>
+        <button class="sec oculto" id="btDesmontar">Desmontar</button>
+      </div>
+    </div>
+
+    <div class="grade">
+      <div class="numero"><b id="nArq">0</b><span>arquivos</span></div>
+      <div class="numero"><b id="nPastas">0</b><span>pastas</span></div>
+      <div class="numero"><b id="nUso">0 B</b><span>no Telegram</span></div>
+      <div class="numero"><b id="nModo">â€”</b><span>modo</span></div>
+    </div>
+
+    <div class="cartao">
+      <div class="tituloAjuda"><h2>TransferÃªncias</h2><button class="ajudaBtn" data-ajuda="transferencias" aria-label="Ajuda: TransferÃªncias">?</button></div>
+      <div id="atividade" class="atividade"><p class="vazio">Nenhuma transferÃªncia agora.</p></div>
+    </div>
+    <div class="aviso oculto" id="avisoWinfsp">
+      <span>Falta o componente <b>WinFsp</b>: sem ele a unidade sÃ³ aceita arquivos de atÃ© 50 MB. Ele jÃ¡ vem junto com o EliDisk, Ã© sÃ³ instalar (o Windows vai pedir permissÃ£o).</span>
+      <button class="ajudaBtn" data-ajuda="winfsp" aria-label="Ajuda: por que instalar o WinFsp">?</button>
+      <button class="prim" id="btWinfsp">Instalar WinFsp</button>
+    </div>
+  </section>
+
+  <!-- Arquivos -->
+  <section id="telaArquivos" class="tela oculto">
+    <div class="tituloAjuda"><h1>Arquivos</h1><button class="ajudaBtn" data-ajuda="arquivos" aria-label="Ajuda: Arquivos">?</button></div>
+    <p class="sub">Explore o Ã­ndice do EliDisk, organize pastas, use categorias e encontre qualquer coisa com a busca inteligente.</p>
+    <div class="cartao">
+      <div class="trilha" id="arqTrilha"></div>
+      <div class="linha">
+        <input id="arqBusca" placeholder="Busca inteligente: nome, tag, conversa, tipo..." spellcheck="false">
+        <button class="sec" id="btArqBuscar">Buscar</button>
+        <button class="sec" id="btArqLimpar">Limpar</button>
+      </div>
+      <div class="chips" id="arqCategorias"></div>
+      <div class="acoes">
+        <button class="prim" id="btNovaPasta">Nova pasta</button>
+        <button class="sec" id="btImportar">Adicionar arquivos</button>
+        <button class="sec" id="btColar">Colar <span id="colarN"></span></button>
+        <button class="sec" id="btFavoritos">Favoritos</button>
+        <button class="sec" id="btLixeira">Lixeira</button>
+        <button class="sec" id="btVisao" title="Alternar entre lista e grade">Ver: Lista</button>
+        <button class="perigo oculto" id="btEsvaziar">Esvaziar lixeira</button>
+      </div>
+      <div id="bulkBar" class="bulkBar oculto">
+        <span id="bulkTexto"></span>
+        <button class="sec" id="btBulkMover">Moverâ€¦</button>
+        <button class="sec" id="btBulkCopiar">Copiar</button>
+        <button class="prim" id="btBulkFavoritar">Favoritar</button>
+        <button class="perigo" id="btBulkExcluir">Excluir</button>
+        <button class="sec" id="btBulkLimpar">Limpar seleÃ§Ã£o</button>
+      </div>
+      <div class="tabela" id="arqTabela"><p class="vazio">Carregando arquivos...</p></div>
+      <p class="dica" id="arqResumo"></p>
+    </div>
+  </section>
+
+  <section id="telaSync" class="tela oculto">
+    <div class="tituloAjuda"><h1>Sincronizar</h1><button class="ajudaBtn" data-ajuda="sync-geral" aria-label="Ajuda: Sincronizar">?</button></div>
+    <p class="sub">Traz para a unidade os arquivos que vocÃª jÃ¡ tem no Telegram, organizados em pastas. Nada Ã© reenviado nem ocupa espaÃ§o extra.</p>
+    <div class="cartao">
+      <div class="tituloAjuda"><h2>Como fica na unidade</h2><button class="ajudaBtn" data-ajuda="sync-pastas" aria-label="Ajuda: Como fica na unidade">?</button></div>
+      <p class="dica caminho">EliDisk\Telegram\<b>Nome da conversa</b>\Fotos Â· VÃ­deos Â· MÃºsicas Â· Documentos Â· Programas Â· Compactados Â· Outros</p>
+      <div class="sync-status" id="syncStatus">Ainda nÃ£o sincronizado.</div>
+      <div class="barra oculto" id="syncBarra"><i class="anda"></i></div>
+      <div class="acoes">
+        <button class="prim" id="btSincronizar">Sincronizar agora</button>
+        <label class="chave"><input type="checkbox" id="optSyncAuto"> Sincronizar sozinho (a cada 15 minutos)</label>
+      </div>
+    </div>
+    <div class="cartao">
+      <div class="tituloAjuda"><h2>Pastas = canais privados</h2><button class="ajudaBtn" data-ajuda="sync-canais" aria-label="Ajuda: Pastas e canais privados">?</button></div>
+      <div class="convs" id="listaPastas"><p class="vazio">Nenhuma pasta ainda. Crie uma pasta na unidade ou um canal privado no Telegram.</p></div>
+    </div>
+    <div class="cartao">
+      <div class="tituloAjuda"><h2>Conversas para sincronizar</h2><button class="ajudaBtn" data-ajuda="sync-conversas" aria-label="Ajuda: Conversas para sincronizar">?</button></div>
+      <div class="linha">
+        <input id="filtroConv" placeholder="Procurar conversa..." spellcheck="false">
+        <button class="sec" id="btMarcarMeus">SÃ³ os meus</button>
+        <button class="sec" id="btDesmarcar">Desmarcar todos</button>
+      </div>
+      <div class="convs" id="listaConv"><p class="vazio">Abra esta aba conectado para carregar suas conversas.</p></div>
+      <div class="acoes"><button class="sec" id="btSalvarConv">Salvar escolha</button></div>
+    </div>
+    <div class="cartao">
+      <div class="tituloAjuda"><h2>Outros computadores</h2><button class="ajudaBtn" data-ajuda="sync-outros" aria-label="Ajuda: Outros computadores">?</button></div>
+      <div class="acoes"><button class="sec" id="btBuscar">Buscar mudanÃ§as agora</button></div>
+    </div>
+  </section>
+
+  <!-- Ferramentas -->
+  <section id="telaFerramentas" class="tela oculto">
+    <div class="tituloAjuda"><h1>Ferramentas</h1><button class="ajudaBtn" data-ajuda="ferramentas-geral" aria-label="Ajuda: Ferramentas">?</button></div>
+    <p class="sub">Contas, clonagem, bots, Google Drive e MCP em um sÃ³ lugar.</p>
+    <div class="abas" id="abasF">
+      <button class="aba ativo" data-ferr="contas">Contas</button>
+      <button class="aba" data-ferr="clone">Clonagem</button>
+      <button class="aba" data-ferr="bots">Bots</button>
+      <button class="aba" data-ferr="drive">Google Drive</button>
+      <button class="aba" data-ferr="mcp">MCP</button>
+    </div>
+
+    <div id="ferrContas" class="painelF">
+      <div class="cartao">
+        <div class="tituloAjuda"><h2>Contas de Telegram</h2><button class="ajudaBtn" data-ajuda="contas" aria-label="Ajuda: Contas de Telegram">?</button></div>
+        <div class="convs" id="listaContas"><p class="vazio">Nenhuma conta cadastrada.</p></div>
+      </div>
+      <div class="cartao">
+        <div class="tituloAjuda"><h2>Adicionar conta</h2><button class="ajudaBtn" data-ajuda="conta-demo" aria-label="Ajuda: Adicionar conta">?</button></div>
+        <div class="formGrade">
+          <label>Nome<input id="contaNome" placeholder="Ex.: Conta principal"></label>
+          <label>Telefone<input id="contaTel" placeholder="+55 11 99999-9999" inputmode="tel"></label>
+          <label>api_id (opcional)<input id="contaApiId" placeholder="123456"></label>
+          <label><span class="rotuloTxt">api_hash (opcional) <button class="ajudaBtn" data-ajuda="conta-api" aria-label="Ajuda: api_id e api_hash">?</button></span><input id="contaApiHash" placeholder="cole aqui" autocomplete="off"></label>
+        </div>
+        <div class="acoes"><button class="prim" id="btContaAdd">Adicionar conta</button></div>
+      </div>
+    </div>
+
+    <div id="ferrClone" class="painelF oculto">
+      <div class="cartao">
+        <div class="tituloAjuda"><h2>Clonar conversa, grupo, canal ou conta</h2><button class="ajudaBtn" data-ajuda="clone" aria-label="Ajuda: Clonagem">?</button></div>
+        <div class="formGrade">
+          <label>Tipo<select id="cloneTipo">
+            <option value="conversa">Conversa</option>
+            <option value="grupo">Grupo</option>
+            <option value="canal">Canal</option>
+            <option value="conta">Conta inteira</option>
+          </select></label>
+          <label>Origem<input id="cloneOrigem" placeholder="@canal, link ou nome"></label>
+          <label>Destino<input id="cloneDestino" placeholder="@destino ou pasta virtual"></label>
+        </div>
+        <label class="chave"><input type="checkbox" id="cloneMensagens" checked> Copiar mensagens</label>
+        <label class="chave"><input type="checkbox" id="cloneMidias" checked> Copiar mÃ­dias (fotos, vÃ­deos, documentos)</label>
+        <div class="acoes">
+          <button class="prim" id="btClonar">Iniciar clonagem</button>
+          <button class="sec" id="btCloneCancelar">Cancelar</button>
+        </div>
+        <div class="sync-status" id="cloneStatus">Nenhuma clonagem em andamento.</div>
+        <div class="barra"><i id="cloneBarra" style="width:0%"></i></div>
+        <pre id="cloneLog" class="log mini"></pre>
+      </div>
+    </div>
+
+    <div id="ferrBots" class="painelF oculto">
+      <div class="cartao">
+        <div class="tituloAjuda"><h2>Bots do Telegram</h2><button class="ajudaBtn" data-ajuda="bots" aria-label="Ajuda: Bots do Telegram">?</button></div>
+        <div class="convs" id="listaBots"><p class="vazio">Nenhum bot cadastrado.</p></div>
+      </div>
+      <div class="cartao">
+        <h2 id="botFormTitulo">Novo bot</h2>
+        <div class="formGrade">
+          <label>Nome<input id="botNome" placeholder="Ex.: Bot de backup"></label>
+          <label><span class="rotuloTxt">Token do BotFather <button class="ajudaBtn" data-ajuda="bots-token" aria-label="Ajuda: token do bot">?</button></span><input id="botToken" placeholder="123456:ABC..." autocomplete="off"></label>
+          <label>Chat padrÃ£o para teste<input id="botChat" placeholder="@meucanal ou 123456789"></label>
+          <label>Comandos (um por linha)<textarea id="botComandos" rows="4" placeholder="start Inicia o bot&#10;backup Faz backup agora"></textarea></label>
+        </div>
+        <label class="chave"><input type="checkbox" id="botAtivo" checked> Bot ativo</label>
+        <div class="acoes">
+          <button class="prim" id="btBotSalvar">Salvar bot</button>
+          <button class="sec" id="btBotCancelar">Cancelar ediÃ§Ã£o</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="ferrDrive" class="painelF oculto">
+      <div class="cartao">
+        <div class="tituloAjuda"><h2>Google Drive â†’ Telegram</h2><button class="ajudaBtn" data-ajuda="drive" aria-label="Ajuda: Google Drive para Telegram">?</button></div>
+        <div class="sync-status" id="driveStatus">Verificando rclone...</div>
+        <div class="linha">
+          <label class="letra">Remote<select id="driveRemote"></select></label>
+          <button class="sec" id="btDriveConfig">Abrir rclone config</button>
+          <button class="sec" id="btDriveAtualizar">Atualizar</button>
+        </div>
+        <div class="linha">
+          <input id="drivePasta" placeholder="Pasta no Drive (vazio = raiz)" spellcheck="false">
+          <button class="sec" id="btDriveListar">Listar</button>
+          <button class="sec" id="btDriveAcima">Subir</button>
+        </div>
+        <div class="tabela" id="driveTabela"><p class="vazio">Configure o remote e clique em Listar.</p></div>
+        <div class="linha">
+          <input id="driveDestino" placeholder="Destino no EliDisk (ex.: /Google Drive)" value="/Google Drive">
+          <button class="prim" id="btDriveCopiar">Copiar pasta atual para o Telegram</button>
+        </div>
+
+      </div>
+    </div>
+
+    <div id="ferrMcp" class="painelF oculto">
+      <div class="cartao">
+        <div class="tituloAjuda"><h2>MCP â€” controle por agentes de IA</h2><button class="ajudaBtn" data-ajuda="mcp" aria-label="Ajuda: MCP">?</button></div>
+        <div class="sync-status" id="mcpStatus">Carregando...</div>
+        <div class="acoes">
+          <button class="sec" id="btMcpCopiar">Copiar configuraÃ§Ã£o JSON</button>
+          <button class="sec" id="btMcpDocs">Abrir documentaÃ§Ã£o MCP</button>
+          <button class="sec" id="btMcpAbrirConfig">Abrir pasta de dados</button>
+        </div>
+        <pre id="mcpConfig" class="log mini"></pre>
+      </div>
+      <div class="cartao">
+        <h2>Ferramentas disponÃ­veis</h2>
+        <div class="chips" id="mcpFerramentas"></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="telaOpcoes" class="tela oculto">
+    <div class="tituloAjuda"><h1>OpÃ§Ãµes</h1><button class="ajudaBtn" data-ajuda="opcoes-geral" aria-label="Ajuda: OpÃ§Ãµes">?</button></div>
+    <div class="cartao">
+      <label class="chave"><input type="checkbox" id="optAutoMount"> Montar a unidade automaticamente ao abrir</label>
+      <label class="chave"><input type="checkbox" id="optAutoStart"> Iniciar com o Windows (minimizado na bandeja)</label>
+      <label><span class="rotuloTxt">Cache local mÃ¡ximo (GB) <button class="ajudaBtn" data-ajuda="cache" aria-label="Ajuda: cache local">?</button></span><input id="optCache" type="number" min="1" max="500"></label>
+      <div class="tituloAjuda"><h2>Cache de carregamento</h2><button class="ajudaBtn" data-ajuda="previas" aria-label="Ajuda: cache de carregamento">?</button></div>
+      <p class="dica" id="infoPrevias"></p>
+      <div class="tituloAjuda"><h2>Ãcones e miniaturas</h2><button class="ajudaBtn" data-ajuda="miniaturas" aria-label="Ajuda: Ã­cones e miniaturas">?</button></div>
+      <label class="chave"><input type="checkbox" id="optMiniaturas"> PrÃ©-carregar Ã­cones e miniaturas de toda a unidade em segundo plano</label>
+      <p class="dica" id="infoMiniaturas"></p>
+      <div class="tituloAjuda"><h2>Registro e MCP</h2><button class="ajudaBtn" data-ajuda="registro-opcoes" aria-label="Ajuda: registro e MCP">?</button></div>
+      <label>NÃ­vel do registro<select id="optLogNivel">
+        <option value="info">Tudo (info)</option>
+        <option value="ok">Sucessos e avisos</option>
+        <option value="aviso">Avisos e erros</option>
+        <option value="erro">Somente erros</option>
+      </select></label>
+      <label class="chave"><input type="checkbox" id="optMcp"> Habilitar servidor MCP (linha de comando)</label>
+      <p class="dica" id="infoPortable"></p>
+      <div class="acoes"><button class="prim" id="btSalvarOpc">Salvar</button><button class="sec" id="btLimparPrevias">Limpar cache de carregamento</button></div>
+    </div>
+    <div class="cartao">
+      <div class="tituloAjuda"><h2>Conta e dados</h2><button class="ajudaBtn" data-ajuda="conta-dados" aria-label="Ajuda: conta e dados">?</button></div>
+      <p class="dica">Os arquivos ficam no canal privado <b id="nomeCanal">EliDisk</b>. O Ã­ndice (nomes e pastas) Ã© salvo tambÃ©m no canal, fixado.</p>
+      <div class="acoes">
+        <button class="sec" id="btBackup">Salvar Ã­ndice no Telegram agora</button>
+        <button class="sec" id="btDados">Abrir pasta de dados</button>
+        <button class="perigo" id="btSair">Sair da conta</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="telaRegistro" class="tela oculto">
+    <div class="tituloAjuda"><h1>Registro</h1><button class="ajudaBtn" data-ajuda="registro-tela" aria-label="Ajuda: Registro">?</button></div>
+    <p class="sub">Log inteligente com nÃ­veis e Ã¡reas. Use os filtros para achar erros rapidamente; o arquivo completo fica em <b>registro.log</b>.</p>
+    <div class="cartao">
+      <div class="linha">
+        <select id="logNivel">
+          <option value="info">Tudo</option>
+          <option value="ok">Sucessos+</option>
+          <option value="aviso">Avisos+</option>
+          <option value="erro">Erros</option>
+        </select>
+        <select id="logArea">
+          <option value="todas">Todas as Ã¡reas</option>
+          <option value="app">App</option>
+          <option value="telegram">Telegram</option>
+          <option value="montagem">Montagem</option>
+          <option value="sync">Sync</option>
+          <option value="bots">Bots</option>
+          <option value="drive">Drive</option>
+          <option value="clone">Clone</option>
+          <option value="mcp">MCP</option>
+        </select>
+        <input id="logBusca" placeholder="Filtrar por texto..." spellcheck="false">
+        <button class="sec" id="btLogAtualizar">Filtrar</button>
+        <button class="sec" id="btLogExportar">Exportar</button>
+        <button class="sec" id="btLogLimpar">Limpar</button>
+        <button class="prim" id="btDiag">DiagnÃ³stico</button>
+      </div>
+      <div class="chips" id="logResumo"></div>
+      <pre id="log" class="log"></pre>
+      <div id="diagResultado" class="diag oculto"></div>
+    </div>
+  </section>
+
+  <section id="telaSobre" class="tela oculto">
+    <div class="tituloAjuda"><h1>Sobre o EliDisk</h1><button class="ajudaBtn" data-ajuda="sobre" aria-label="Ajuda: Sobre o EliDisk">?</button></div>
+    <div class="cartao sobreTopo">
+      <img src="icon.png" alt="" class="sobreIcone">
+      <div>
+        <h2>EliDisk <span id="sobreVersao" class="tag"></span></h2>
+        <p class="dica" id="sobreDescricao">Use o Telegram como uma unidade de disco no Windows.</p>
+        <p class="dica"><b>Tecnologia:</b> <span id="sobreTec"></span> Â· <b>LicenÃ§a:</b> <span id="sobreLicenca"></span></p>
+      </div>
+    </div>
+    <div class="grade">
+      <div class="numero"><b id="sobreArquivos">0</b><span>arquivos</span></div>
+      <div class="numero"><b id="sobrePastas">0</b><span>pastas</span></div>
+      <div class="numero"><b id="sobreContas">0</b><span>contas</span></div>
+      <div class="numero"><b id="sobreBots">0</b><span>bots</span></div>
+    </div>
+    <div class="cartao">
+      <h2>Componentes</h2>
+      <div class="chips" id="sobreComponentes"></div>
+      <h2>Caminhos</h2>
+      <p class="dica" id="sobreCaminhos"></p>
+      <div class="acoes">
+        <button class="sec" id="btSobreDados">Abrir pasta de dados</button>
+        <button class="sec" id="btSobreRegistro">Abrir registro</button>
+        <button class="prim" id="btSobreDiag">Rodar diagnÃ³stico</button>
+      </div>
+      <div id="sobreDiag" class="diag oculto"></div>
+    </div>
+    <div class="cartao">
+      <h2>Recursos</h2>
+      <ul class="listaRecursos" id="sobreRecursos"></ul>
+    </div>
+    <div class="cartao">
+      <h2>Links Ãºteis</h2>
+      <div class="chips">
+        <a href="#" class="chip link" data-url="https://telegram.org">Telegram</a>
+        <a href="#" class="chip link" data-url="https://rclone.org">rclone</a>
+        <a href="#" class="chip link" data-url="https://winfsp.dev">WinFsp</a>
+        <a href="#" class="chip link" data-url="https://core.telegram.org/bots/api">Bot API</a>
+        <a href="#" class="chip link" data-url="https://modelcontextprotocol.io">MCP</a>
+        <a href="#" class="chip link" data-url="https://my.telegram.org">my.telegram.org</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- Janela modal do design system (substitui prompt/confirm/alert nativos) -->
+  <div id="janelaFundo" class="janelaFundo oculto">
+    <div class="janela" role="dialog" aria-modal="true" aria-labelledby="janelaTitulo">
+      <div class="janelaCabeca">
+        <h2 id="janelaTitulo"></h2>
+        <button class="janelaX" id="janelaX" aria-label="Fechar janela">Ã—</button>
+      </div>
+      <div id="janelaCorpo" class="janelaCorpo"></div>
+      <div id="janelaCampoWrap" class="janelaCampoWrap oculto">
+        <label id="janelaRotulo" for="janelaCampo"></label>
+        <input id="janelaCampo" autocomplete="off" spellcheck="false">
+        <p id="janelaCampoErro" class="campoErro oculto"></p>
+        <p id="janelaCampoDica" class="dica"></p>
+      </div>
+      <div id="janelaRodape" class="janelaRodape"></div>
+    </div>
+  </div>
+
+  <!-- Painel de notificaÃ§Ãµes (sininho) -->
+  <div id="fundoNotificacoes" class="fundoNotificacoes oculto">
+    <aside class="painelNotificacoes" role="complementary" aria-label="NotificaÃ§Ãµes">
+      <div class="notifCabeca">
+        <h2>NotificaÃ§Ãµes</h2>
+        <button class="sec" id="btMarcarLidas">Marcar tudo como lido</button>
+        <button class="janelaX" id="btFecharNotificacoes" aria-label="Fechar notificaÃ§Ãµes">Ã—</button>
+      </div>
+      <div class="chips" id="notifFiltros">
+        <button class="chip ativo" data-nf="todas">Todas</button>
+        <button class="chip" data-nf="erro">Erros</button>
+        <button class="chip" data-nf="aviso">Avisos</button>
+      </div>
+      <div id="listaNotificacoes" class="listaNotificacoes"><p class="vazio">Nenhuma notificaÃ§Ã£o.</p></div>
+    </aside>
+  </div>
+
+  <div id="toast" class="toast oculto"></div>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

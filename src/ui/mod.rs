@@ -1,0 +1,31 @@
+//! Interface do EliDisk embutida no executável.
+//!
+//! O HTML/CSS/JS fica em `src/ui/`; na hora de abrir, o CSS e o JS entram
+//! inline, o ícone vira data URL e a ponte `window.api` é injetada antes do
+//! `app.js`.
+
+use base64::Engine as _;
+
+const INDEX_HTML: &str = include_str!("index.html");
+const DESIGN_SYSTEM_CSS: &str = include_str!("design-system.css");
+const STYLE_CSS: &str = include_str!("style.css");
+const APP_JS: &str = include_str!("app.js");
+const INJECT_JS: &str = include_str!("inject.js");
+const ICONE_PNG: &[u8] = include_bytes!("icon.png");
+
+pub fn montar_html() -> String {
+    let icone = base64::engine::general_purpose::STANDARD.encode(ICONE_PNG);
+    let icone_url = format!("data:image/png;base64,{icone}");
+
+    let mut html = INDEX_HTML.to_string();
+    html = html.replace(
+        "<link rel=\"stylesheet\" href=\"style.css\">",
+        &format!("<style>\n{DESIGN_SYSTEM_CSS}\n{STYLE_CSS}\n</style>"),
+    );
+    html = html.replace(
+        "<script type=\"module\" src=\"app.js\"></script>",
+        &format!("<script>\n{INJECT_JS}\n</script>\n<script>\n{APP_JS}\n</script>"),
+    );
+    html = html.replace("src=\"icon.png\"", &format!("src=\"{icone_url}\""));
+    html
+}

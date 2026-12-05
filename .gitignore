@@ -1,0 +1,7 @@
+/target
+*.log
+/dist/
+EliDisk-dados/
+*.WebView2/
+.impeccable/config.local.json
+.impeccable/hook.cache.json
