@@ -1,6 +1,9 @@
 // Interface do EliDisk (sem Node: só window.api via ponte IPC do Rust)
 const $ = (id) => document.getElementById(id);
 const api = window.api;
+// Diagnóstico: erros da UI vão para o registro (tela Registro / arquivo de log).
+window.__logJs = (m) => { try { api.logJs(String(m)); } catch (e) {} };
+window.addEventListener('error', (e) => { try { window.__logJs('erro JS: ' + (e.message || e.error || 'desconhecido')); } catch (err) {} });
 let estado = null;
 let telaAtual = 'unidade';
 let aba = 'tel';
@@ -74,6 +77,7 @@ let janelaEstado = null;
 function fecharJanela(valor) {
   const est = janelaEstado;
   if (!est) return;
+  try { window.__logJs('fecharJanela valor=' + valor); } catch (e) {}
   janelaEstado = null;
   document.removeEventListener('keydown', est.tecla, true);
   $('janelaFundo').classList.add('oculto');
@@ -397,12 +401,14 @@ document.addEventListener('focusin', (e) => {
 
 // ---------- avisos da bandeja (janelas do DS, nunca diálogos nativos) ----------
 window.__mostrarAvisoBandeja = async () => {
-  await confirmar({
+  window.__logJs('__mostrarAvisoBandeja inicio');
+  const r = await confirmar({
     titulo: 'O EliDisk continua na bandeja',
     texto: 'Ao fechar a janela, o EliDisk continua rodando aqui na bandeja — a unidade segue montada e as sincronizações continuam.',
     detalhe: 'Para reabrir: clique no ícone da bandeja. Para sair de verdade: ícone da bandeja → Sair.',
     confirmarTexto: 'Continuar na bandeja',
   });
+  window.__logJs('__mostrarAvisoBandeja resolveu=' + r);
   // Confirmou ou fechou no X: o aviso já foi dado — esconde de vez.
   api.ocultarJanela();
 };
