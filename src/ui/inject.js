@@ -125,6 +125,8 @@
     about: chamar('about'),
     copiarTexto: chamar('copiarTexto'),
 
+    logJs: chamar('logJs'),
+
     aoErro: (fn) => { ouvintesErro.push(fn); },
     aoMudarEstado: (fn) => { ouvintesEstado.push(fn); },
   };

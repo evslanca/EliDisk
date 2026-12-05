@@ -109,6 +109,7 @@ impl Shell {
         if !self.backend.config.tray_dica {
             self.backend.config.tray_dica = true;
             self.backend.config.salvar();
+            self.backend.log("info", "app", "Fechamento interceptado: exibindo aviso da bandeja (1ª vez).");
             self.mostrar_janela();
             self.avaliar("window.__mostrarAvisoBandeja && window.__mostrarAvisoBandeja();");
             return;
@@ -118,6 +119,7 @@ impl Shell {
 
     /// Esconde a janela de verdade (chamado pelo DS ou direto nos próximos fechamentos).
     fn executar_ocultar(&mut self) {
+        self.backend.log("info", "app", "Janela oculta na bandeja (a unidade segue montada).");
         if let Some(janela) = &self.janela {
             janela.set_visible(false);
         }

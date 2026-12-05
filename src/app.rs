@@ -712,6 +712,13 @@ impl Backend {
         let a0 = args.first();
         match cmd {
             "estado" => Ok(self.estado_json()),
+            "logJs" => {
+                let m = a0.and_then(|v| v.as_str()).unwrap_or("");
+                if !m.is_empty() {
+                    self.log("info", "app", format!("JS: {m}"));
+                }
+                Ok(json!(true))
+            }
 
             "enviarCodigo" => {
                 let bruto = a0.and_then(|v| v.as_str()).unwrap_or("");
