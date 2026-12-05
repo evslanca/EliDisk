@@ -1,0 +1,34 @@
+EliDisk — versão portátil
+=========================
+
+Como usar
+---------
+1. Extraia este ZIP numa pasta gravável (ex.: Desktop, Documentos ou um HD externo).
+   Evite "Program Files" (exige admin) e a pasta Downloads em PCs com proteção
+   de ransomware do Windows, que pode bloquear a escrita de programas vindos de lá.
+2. Dê duplo clique em EliDisk.exe. Nada é instalado.
+3. Entre no Telegram (aba Telefone, sem câmera: o código chega no Telegram Desktop
+   deste PC; ou QR Code lido por um celular já conectado).
+
+Seus dados
+----------
+Tudo fica nesta mesma pasta, em "EliDisk-dados" (config, índice, cache e registro).
+O arquivo portable.txt é o que ativa esse modo — não apague.
+Para levar tudo junto, copie a pasta inteira para outro PC/pendrive.
+
+Montar a unidade
+----------------
+- Modo completo (sem limite de 50 MB): rclone + WinFsp. O WinFsp é instalado pelo
+  próprio EliDisk na primeira montagem (o Windows pede permissão) — o instalador
+  (winfsp.msi) e o rclone.exe já vêm na pasta resources\vendor.
+- Sem o WinFsp, a unidade usa o WebDAV nativo do Windows (arquivos até 50 MB).
+
+Modo demonstração
+-----------------
+Sem api_id/api_hash (my.telegram.org), o login é local simulado: qualquer número
+serve, código 12345 entra (00000 simula a senha de duas etapas) e o QR conecta sozinho.
+
+Suporte
+-------
+Diagnóstico do ambiente: tela Registro → Diagnóstico. Log completo em
+EliDisk-dados\registro.log.

@@ -1,6 +1,8 @@
 /target
 *.log
 /dist/
+/EliDisk-Portable/
+/EliDisk-Portable.zip
 EliDisk-dados/
 *.WebView2/
 .impeccable/config.local.json

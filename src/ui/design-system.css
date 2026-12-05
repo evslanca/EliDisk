@@ -273,7 +273,7 @@ input, textarea, select { caret-color: var(--ds-acento); }
 
 /* ---------- ajuda contextual (?) ---------- */
 .tituloAjuda { display: flex; align-items: flex-start; gap: var(--ds-espaco-2); min-width: 0; }
-.tituloAjuda h1, .tituloAjuda h2 { flex: 0 1 auto; }
+.tituloAjuda h1, .tituloAjuda h2 { flex: 0 1 auto; min-width: 0; }
 .ajudaBtn {
   flex: none; width: 18px; height: 18px; margin-top: 3px; padding: 0;
   border-radius: 50%; border: 1px solid var(--ds-borda); background: var(--ds-painel2);
