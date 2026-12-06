@@ -8,6 +8,8 @@ let estado = null;
 let telaAtual = 'unidade';
 let aba = 'tel';
 let qrPedido = false;
+// Ordenação da tabela de arquivos
+let arqSort = { col: 'nome', dir: 'asc' }; // col: 'nome' | 'tamanho' | 'data' | 'tags'
 
 // armazenamento local tolerante (página data: pode bloquear localStorage)
 const memoriaLocal = {};
@@ -1190,16 +1192,52 @@ function desenharArquivos(r) {
   tab.classList.toggle('modoGrade', !!visaoGrade);
   $('btVisao').textContent = visaoGrade ? 'Ver: Grade' : 'Ver: Lista';
   tab.innerHTML = '';
-  if (!r.pastas.length && !r.itens.length) {
-    const tituloVazio = arq.lixeira ? 'Lixeira vazia' : arq.busca ? 'Nada encontrado' : 'Nenhum arquivo aqui';
-    const textoVazio = arq.lixeira ? 'Itens excluídos aparecem aqui para restaurar.' : arq.busca ? 'Tente outro termo ou limpe a busca.' : 'Crie uma pasta ou adicione arquivos do Windows.';
-    let acao = '';
-    if (!arq.lixeira && !arq.busca) {
-      acao = criarBtn('Nova pasta', 'sec', () => $('btNovaPasta').click()) + criarBtn('Adicionar arquivos', 'prim', () => $('btImportar').click());
-    }
-    tab.innerHTML = renderVazioEstado('arquivos', tituloVazio, textoVazio, acao, true);
+
+  // Cabeçalho ordenável (apenas no modo lista)
+  if (!visaoGrade) {
+    const head = document.createElement('div');
+    head.className = 'tabelaHead';
+    const icoSort = '<svg class="sortIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 16l5-5 5 5"/></svg>';
+    const cols = [
+      { key: '', label: '', width: '44px' }, // checkbox/seleção
+      { key: 'nome', label: 'Nome', width: '1fr' },
+      { key: 'tamanho', label: 'Tamanho', width: '92px' },
+      { key: 'data', label: 'Modificado', width: '1.1fr' },
+      { key: 'tags', label: 'Tags', width: 'auto' },
+    ];
+    head.style.gridTemplateColumns = '44px minmax(0, 1fr) 92px minmax(0, 1.1fr) auto';
+    head.innerHTML = cols.map(c => `
+      <div data-sort="${c.key}" ${c.key ? `role="columnheader" aria-sort="${arqSort.col === c.key ? (arqSort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}" tabindex="0"` : ''} style="width:${c.width};${c.key ? '' : 'pointer-events:none;opacity:0'}"}>
+        ${c.label}${c.key ? icoSort : ''}
+      </div>
+    `).join('');
+    head.querySelectorAll('[data-sort]').forEach(el => {
+      el.onclick = () => { const k = el.dataset.sort; if (!k) return; if (arqSort.col === k) arqSort.dir = arqSort.dir === 'asc' ? 'desc' : 'asc'; else { arqSort.col = k; arqSort.dir = 'asc'; } carregarArquivos(arq); };
+      el.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); el.click(); } };
+    });
+    tab.appendChild(head);
   }
-  for (const p of r.pastas || []) {
+
+  // Ordenação dos dados
+  const sortFn = (a, b) => {
+    let va, vb;
+    switch (arqSort.col) {
+      case 'nome': va = a.nome.toLowerCase(); vb = b.nome.toLowerCase(); break;
+      case 'tamanho': va = a.tamanho || 0; vb = b.tamanho || 0; break;
+      case 'data': va = a.atualizado || 0; vb = b.atualizado || 0; break;
+      case 'tags': va = (a.tags || []).join(',').toLowerCase(); vb = (b.tags || []).join(',').toLowerCase(); break;
+      default: va = a.nome.toLowerCase(); vb = b.nome.toLowerCase();
+    }
+    if (va < vb) return arqSort.dir === 'asc' ? -1 : 1;
+    if (va > vb) return arqSort.dir === 'asc' ? 1 : -1;
+    return 0;
+  };
+  const pastasOrdenadas = [...(r.pastas || [])].sort(sortFn);
+  const itensOrdenados = [...(r.itens || [])].sort(sortFn);
+
+  if (!pastasOrdenadas.length && !itensOrdenados.length) {
+  } else {
+  for (const p of pastasOrdenadas) {
     const row = document.createElement('div');
     row.className = 'linhaT';
     row.dataset.caminho = p.caminho;
@@ -1221,7 +1259,8 @@ function desenharArquivos(r) {
     if (!arq.lixeira) { ligarArrasto(row); ligarDestino(row, p.caminho); }
     tab.appendChild(row);
   }
-  for (const a of r.itens || []) {
+  }
+  for (const a of itensOrdenados) {
     const row = document.createElement('div');
     row.className = 'linhaT';
     row.dataset.caminho = a.caminho;

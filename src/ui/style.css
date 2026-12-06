@@ -285,6 +285,21 @@ textarea { resize: vertical; }
   border: 1px solid var(--borda); border-radius: var(--ds-raio-md);
   padding: 5px; background: var(--fundo); min-height: 80px;
 }
+.tabelaHead {
+  display: grid; grid-template-columns: 44px minmax(0, 1fr) 92px minmax(0, 1.1fr) auto;
+  gap: 10px; align-items: center; padding: 6px 9px;
+  border-radius: var(--ds-raio-sm); font-size: 11px;
+  font-weight: 600; color: var(--suave); text-transform: uppercase;
+  letter-spacing: .06em; background: var(--painel2);
+  border: 1px solid var(--borda); border-bottom: 0;
+  margin: -5px -5px 4px; user-select: none;
+}
+.tabelaHead > div { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.tabelaHead > div:hover { color: var(--texto); }
+.tabelaHead .sortIco { width: 12px; height: 12px; opacity: 0.4; transition: transform var(--ds-motion-fast), opacity var(--ds-motion-fast); }
+.tabelaHead [aria-sort="ascending"] .sortIco { transform: rotate(180deg); opacity: 1; }
+.tabelaHead [aria-sort="descending"] .sortIco { opacity: 1; }
+.tabelaHead [aria-sort="none"] .sortIco { opacity: 0.2; }
 .linhaT {
   display: grid; grid-template-columns: 44px minmax(0, 1fr) 92px minmax(0, 1.1fr) auto;
   gap: 10px; align-items: center; padding: 7px 9px;
