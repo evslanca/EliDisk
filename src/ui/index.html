@@ -25,6 +25,7 @@
     <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
     <span>Buscar ação</span><kbd>Ctrl+K</kbd>
   </button>
+  <button class="ajudaBtn" data-ajuda="atalhos" aria-label="Atalhos de teclado" title="Atalhos de teclado">⌘</button>
 
   <nav>
     <div class="navRotulo">Principal</div>
@@ -305,9 +306,9 @@
         <p class="dica">Copie um arquivo que já está no Telegram de uma conta para as Mensagens salvas de outra. O EliDisk baixa da origem e reenvia no destino — as duas contas precisam estar conectadas.</p>
         <div class="formGrade">
           <label class="campoFull">Buscar arquivo<input id="ctfBusca" placeholder="nome ou pasta" spellcheck="false"></label>
-          <label>Arquivo<select id="ctfArquivo"></select></label>
-          <label>Conta de origem<select id="ctfOrigem"></select></label>
-          <label>Conta de destino<select id="ctfDestino"></select></label>
+          <label for="ctfArquivo">Arquivo<select id="ctfArquivo" aria-label="Selecione o arquivo para transferir"></select></label>
+          <label for="ctfOrigem">Conta de origem<select id="ctfOrigem" aria-label="Selecione a conta de origem"></select></label>
+          <label for="ctfDestino">Conta de destino<select id="ctfDestino" aria-label="Selecione a conta de destino"></select></label>
         </div>
         <div class="acoes">
           <button class="btn prim" id="btCtfTransferir">
@@ -436,33 +437,58 @@
       <div class="tituloAjuda"><h1>Opções</h1><button class="ajudaBtn" data-ajuda="opcoes-geral" aria-label="Ajuda: Opções">?</button></div>
     </header>
     <div class="cartao">
-      <label class="chave"><input type="checkbox" id="optAutoMount"> Montar a unidade automaticamente ao abrir</label>
-      <label class="chave"><input type="checkbox" id="optAutoStart"> Iniciar com o Windows (minimizado na bandeja)</label>
-      <label><span class="rotuloTxt">Cache local máximo (GB) <button class="ajudaBtn" data-ajuda="cache" aria-label="Ajuda: cache local">?</button></span><input id="optCache" type="number" min="1" max="500"></label>
-      <div class="tituloAjuda"><h2>Cache de carregamento</h2><button class="ajudaBtn" data-ajuda="previas" aria-label="Ajuda: cache de carregamento">?</button></div>
-      <p class="dica" id="infoPrevias"></p>
-      <div class="tituloAjuda"><h2>Ícones e miniaturas</h2><button class="ajudaBtn" data-ajuda="miniaturas" aria-label="Ajuda: ícones e miniaturas">?</button></div>
-      <label class="chave"><input type="checkbox" id="optMiniaturas"> Pré-carregar ícones e miniaturas de toda a unidade em segundo plano</label>
-      <p class="dica" id="infoMiniaturas"></p>
-      <div class="tituloAjuda"><h2>Registro e MCP</h2><button class="ajudaBtn" data-ajuda="registro-opcoes" aria-label="Ajuda: registro e MCP">?</button></div>
-      <label>Nível do registro<select id="optLogNivel">
-        <option value="info">Tudo (info)</option>
-        <option value="ok">Sucessos e avisos</option>
-        <option value="aviso">Avisos e erros</option>
-        <option value="erro">Somente erros</option>
-      </select></label>
-      <label class="chave"><input type="checkbox" id="optMcp"> Habilitar servidor MCP (linha de comando)</label>
-      <p class="dica" id="infoPortable"></p>
+      <details class="opcaoSecao" open>
+        <summary>Geral</summary>
+        <div class="opcaoConteudo">
+          <label class="chave"><input type="checkbox" id="optAutoMount"> Montar a unidade automaticamente ao abrir</label>
+          <label class="chave"><input type="checkbox" id="optAutoStart"> Iniciar com o Windows (minimizado na bandeja)</label>
+          <label><span class="rotuloTxt">Cache local máximo (GB) <button class="ajudaBtn" data-ajuda="cache" aria-label="Ajuda: cache local">?</button></span><input id="optCache" type="number" min="1" max="500"></label>
+        </div>
+      </details>
+      <details class="opcaoSecao">
+        <summary>Cache de carregamento</summary>
+        <div class="opcaoConteudo">
+          <button class="ajudaBtn" data-ajuda="previas" aria-label="Ajuda: cache de carregamento">?</button>
+          <p class="dica" id="infoPrevias"></p>
+        </div>
+      </details>
+      <details class="opcaoSecao">
+        <summary>Ícones e miniaturas</summary>
+        <div class="opcaoConteudo">
+          <button class="ajudaBtn" data-ajuda="miniaturas" aria-label="Ajuda: ícones e miniaturas">?</button>
+          <label class="chave"><input type="checkbox" id="optMiniaturas"> Pré-carregar ícones e miniaturas de toda a unidade em segundo plano</label>
+          <p class="dica" id="infoMiniaturas"></p>
+        </div>
+      </details>
+      <details class="opcaoSecao">
+        <summary>Registro e MCP</summary>
+        <div class="opcaoConteudo">
+          <button class="ajudaBtn" data-ajuda="registro-opcoes" aria-label="Ajuda: registro e MCP">?</button>
+          <label>Nível do registro<select id="optLogNivel">
+            <option value="info">Tudo (info)</option>
+            <option value="ok">Sucessos e avisos</option>
+            <option value="aviso">Avisos e erros</option>
+            <option value="erro">Somente erros</option>
+          </select></label>
+          <label class="chave"><input type="checkbox" id="optMcp"> Habilitar servidor MCP (linha de comando)</label>
+          <p class="dica" id="infoPortable"></p>
+        </div>
+      </details>
       <div class="acoes"><button class="btn prim" id="btSalvarOpc">Salvar</button><button class="btn sec" id="btLimparPrevias">Limpar cache de carregamento</button></div>
     </div>
     <div class="cartao">
-      <div class="tituloAjuda"><h2>Conta e dados</h2><button class="ajudaBtn" data-ajuda="conta-dados" aria-label="Ajuda: conta e dados">?</button></div>
-      <p class="dica">Os arquivos ficam no canal privado <b id="nomeCanal">EliDisk</b>. O índice (nomes e pastas) é salvo também no canal, fixado.</p>
-      <div class="acoes">
-        <button class="btn sec" id="btBackup">Salvar índice no Telegram agora</button>
-        <button class="btn sec" id="btDados">Abrir pasta de dados</button>
-        <button class="btn danger" id="btSair">Sair da conta</button>
-      </div>
+      <details class="opcaoSecao" open>
+        <summary>Conta e dados</summary>
+        <div class="opcaoConteudo">
+          <button class="ajudaBtn" data-ajuda="conta-dados" aria-label="Ajuda: conta e dados">?</button>
+          <p class="dica">Os arquivos ficam no canal privado <b id="nomeCanal">EliDisk</b>. O índice (nomes e pastas) é salvo também no canal, fixado.</p>
+          <div class="acoes">
+            <button class="btn sec" id="btBackup">Salvar índice no Telegram agora</button>
+            <button class="btn sec" id="btDados">Abrir pasta de dados</button>
+            <button class="btn danger" id="btSair">Sair da conta</button>
+          </div>
+        </div>
+      </details>
     </div>
   </section>
 

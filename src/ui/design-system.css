@@ -291,9 +291,11 @@ button.feito { box-shadow: 0 0 0 2px var(--ds-ok), 0 6px 16px #00000059 !importa
 .bulkBar b { color: var(--ds-acento); }
 .bulkBar button { padding: 6px 12px; font-size: 12px; }
 
-.dropOk { outline: 2px dashed var(--ds-ok) !important; outline-offset: -3px; background: color-mix(in srgb, var(--verde) 6%, transparent) !important; }
-.dropNo { outline: 2px dashed var(--ds-erro) !important; outline-offset: -3px; }
-#arqTabela { transition: background var(--ds-motion-fast); }
+.dropOk { outline: 2px dashed var(--ds-ok) !important; outline-offset: -3px; background: color-mix(in srgb, var(--verde) 6%, transparent) !important; transform: scale(1.005); }
+.dropNo { outline: 2px dashed var(--ds-erro) !important; outline-offset: -3px; transform: scale(1.005); }
+.linhaT.dropOk { box-shadow: 0 0 0 2px var(--ds-ok), inset 0 0 0 1px var(--ds-ok); background: color-mix(in srgb, var(--verde) 8%, transparent) !important; }
+.linhaT.dropNo { box-shadow: 0 0 0 2px var(--ds-erro), inset 0 0 0 1px var(--ds-erro); background: color-mix(in srgb, var(--rosa) 8%, transparent) !important; }
+#arqTabela { transition: background var(--ds-motion-fast), box-shadow var(--ds-motion-fast); }
 #arqTabela.dropArquivos { outline: 2px dashed var(--ds-acento); outline-offset: -4px; background: color-mix(in srgb, var(--ciano) 5%, transparent); }
 
 /* grade */
@@ -538,11 +540,13 @@ input, textarea, select { caret-color: var(--ds-acento); }
 }
 
 /* Modo compacto (lista simples) */
-.transfCompact .transfItem { grid-template-columns: 60px 1fr 60px; padding: var(--ds-espaco-1) 0; }
+.transfCompact .transfItem { grid-template-columns: 72px 1fr auto; padding: var(--ds-espaco-1) 0; align-items: center; }
+.transfCompact .transfTipo { font-size: 10px; padding: 2px 6px; border-radius: 999px; background: color-mix(in srgb, currentColor 12%, transparent); white-space: nowrap; }
 .transfCompact .transfMeta { flex-direction: row; justify-content: flex-end; align-items: center; min-width: auto; gap: var(--ds-espaco-2); }
 .transfCompact .transfBarra { display: none; }
 .transfCompact .transfAcoes { gap: 2px; }
 .transfCompact .btn { padding: 2px 6px; font-size: 10px; }
+.transfCompact .transfNome { font-size: 12px; }
 
 /* =====================================================================
    MEDIA PLAYER — Video/Áudio

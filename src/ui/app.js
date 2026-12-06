@@ -423,6 +423,22 @@ const AJUDAS = {
     titulo: 'Operadores de busca inteligente',
     html: '<p>A busca aceita texto livre (nome, caminho) e operadores especiais:</p><ul style="margin:8px 0 0 18px;line-height:1.7"><li><b>tipo:video</b> · <b>tipo:imagem</b> · <b>tipo:audio</b> · <b>tipo:documento</b> · <b>tipo:arquivo</b> — filtra por tipo MIME</li><li><b>tag:trabalho</b> — busca tags atribuídas ao arquivo</li><li><b>conversa:@canal</b> ou <b>conversa:Nome do Grupo</b> — filtra pela conversa de origem</li><li><b>antes:2026-01-15</b> / <b>depois:2026-06-01</b> — intervalo de data (formato YYYY-MM-DD)</li><li><b>maior:10MB</b> / <b>menor:500KB</b> — tamanho do arquivo</li><li><b>favorito:sim</b> / <b>favorito:nao</b> — itens favoritados</li></ul><p>Combine vários operadores: <code>tipo:video tag:curso maior:50MB antes:2026-06-01</code>.</p><p><b>Dica:</b> digite parte do nome sem operador para busca por correspondência parcial.</p>',
   },
+  atalhos: {
+    titulo: 'Atalhos de teclado',
+    html: '<table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="text-align:left;border-bottom:1px solid var(--borda)"><th style="padding:6px 8px">Ação</th><th style="padding:6px 8px">Atalho</th></tr></thead><tbody>' +
+      '<tr><td style="padding:6px 8px">Abrir paleta de comandos</td><td style="padding:6px 8px"><kbd>Ctrl</kbd>+<kbd>K</kbd></td></tr>' +
+      '<tr><td style="padding:6px 8px">Fechar modal / cancelar</td><td style="padding:6px 8px"><kbd>Esc</kbd></td></tr>' +
+      '<tr><td style="padding:6px 8px">Buscar arquivos (na aba Arquivos)</td><td style="padding:6px 8px"><kbd>Enter</kbd> no campo</td></tr>' +
+      '<tr><td style="padding:6px 8px">Copiar seleção</td><td style="padding:6px 8px"><kbd>Ctrl</kbd>+<kbd>C</kbd></td></tr>' +
+      '<tr><td style="padding:6px 8px">Colar na pasta atual</td><td style="padding:6px 8px"><kbd>Ctrl</kbd>+<kbd>V</kbd></td></tr>' +
+      '<tr><td style="padding:6px 8px">Mover para lixeira</td><td style="padding:6px 8px"><kbd>Delete</kbd></td></tr>' +
+      '<tr><td style="padding:6px 8px">Mover arrastando / Copiar com Ctrl</td><td style="padding:6px 8px">Drag & drop / <kbd>Ctrl</kbd>+drag</td></tr>' +
+      '<tr><td style="padding:6px 8px">Navegar paleta / listas</td><td style="padding:6px 8px"><kbd>↑</kbd> <kbd>↓</kbd> / <kbd>Enter</kbd></td></tr>' +
+      '<tr><td style="padding:6px 8px">Focar campo de busca (qualquer tela)</td><td style="padding:6px 8px"><kbd>/</kbd> (barra)</td></tr>' +
+      '<tr><td style="padding:6px 8px">Abrir notificações</td><td style="padding:6px 8px">Clique no sininho / <kbd>Alt</kbd>+<kbd>N</kbd></td></tr>' +
+      '</tbody></table>' +
+      '<p style="margin-top:10px;color:var(--suave);font-size:12px">Dica: a paleta (<kbd>Ctrl</kbd>+<kbd>K</kbd>) lista todas as ações disponíveis com descrição.</p>',
+  },
   clone: {
     titulo: 'Como funciona a clonagem',
     html: '<p>Copia mensagens e mídias de uma origem (conversa, grupo, canal ou a conta inteira) para um destino.</p><p>No modo demonstração o progresso é simulado. Com o adapter MTProto real, a mesma tarefa baixa o histórico da origem e reenvia no destino — por isso contas grandes demoram e a clonagem pede confirmação antes de começar.</p>',
@@ -1693,30 +1709,38 @@ function ligarArrasto(row) {
 function ligarDestino(el, destino) {
   if (!el) return;
   const resolver = () => (typeof destino === 'function' ? destino() : destino);
+  const isRow = el.classList.contains('linhaT');
   el.addEventListener('dragover', (e) => {
     const types = e.dataTransfer ? [...(e.dataTransfer.types || [])] : [];
     if (types.includes('Files')) {
       e.preventDefault();
-      el.classList.add('dropOk');
+      if (isRow) el.classList.add('dropOk');
       if (el.id === 'arqTabela') el.classList.add('dropArquivos');
       return;
     }
     if (!arrastoInterno) return;
     e.preventDefault();
     const ok = destinoValido(resolver());
-    el.classList.toggle('dropOk', ok);
-    el.classList.toggle('dropNo', !ok);
+    if (isRow) {
+      el.classList.toggle('dropOk', ok);
+      el.classList.toggle('dropNo', !ok);
+    } else {
+      el.classList.toggle('dropOk', ok);
+      el.classList.toggle('dropNo', !ok);
+    }
     try { e.dataTransfer.dropEffect = ok ? (e.ctrlKey ? 'copy' : 'move') : 'none'; } catch (err) {}
   });
   el.addEventListener('dragleave', (e) => {
     if (e.currentTarget.contains(e.relatedTarget)) return;
-    el.classList.remove('dropOk', 'dropNo', 'dropArquivos');
+    if (isRow) el.classList.remove('dropOk', 'dropNo');
+    else el.classList.remove('dropOk', 'dropNo', 'dropArquivos');
   });
   el.addEventListener('drop', async (e) => {
     e.preventDefault();
     e.stopPropagation();
     const dest = resolver() || '/';
-    el.classList.remove('dropOk', 'dropNo', 'dropArquivos');
+    if (isRow) el.classList.remove('dropOk', 'dropNo');
+    else el.classList.remove('dropOk', 'dropNo', 'dropArquivos');
     const files = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length ? [...e.dataTransfer.files] : [];
     if (files.length) { importarSolto(files, dest); return; }
     if (!arrastoInterno) return;
