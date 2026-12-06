@@ -278,7 +278,7 @@
       <button class="aba ativo" data-ferr="contas" role="tab">Contas</button>
       <button class="aba" data-ferr="clone" role="tab">Clonagem</button>
       <button class="aba" data-ferr="bots" role="tab">Bots</button>
-      <button class="aba" data-ferr="drive" role="tab">Google Drive</button>
+      <button class="aba" data-ferr="drive" role="tab">Drives</button>
       <button class="aba" data-ferr="mcp" role="tab">MCP</button>
     </div>
 
@@ -369,6 +369,26 @@
           <input id="driveDestino" placeholder="Destino no EliDisk (ex.: /Google Drive)" value="/Google Drive">
           <button class="btn prim" id="btDriveCopiar">Copiar pasta atual para o Telegram</button>
         </div>
+      </div>
+
+      <div class="cartao">
+        <div class="tituloAjuda"><h2>Transferir entre drives</h2><button class="ajudaBtn" data-ajuda="drive-transferir" aria-label="Ajuda: transferir entre drives">?</button></div>
+        <p class="dica">Copie ou mova arquivos diretamente entre remotes do rclone (Google Drive, OneDrive, Dropbox, S3…). O rclone faz cópia server-side quando os dois lados são do mesmo provedor; caso contrário, transmite pelo PC sem passar pelo Telegram.</p>
+        <div class="formGrade">
+          <label>Origem<select id="transfOrigemRemote"></select></label>
+          <label>Caminho de origem<input id="transfOrigemCaminho" placeholder="vazio = raiz" spellcheck="false"></label>
+          <label>Destino<select id="transfDestinoRemote"></select></label>
+          <label>Caminho de destino<input id="transfDestinoCaminho" placeholder="vazio = raiz" spellcheck="false"></label>
+        </div>
+        <label class="chave"><input type="checkbox" id="transfMover"> Mover em vez de copiar (remove da origem)</label>
+        <div class="acoes">
+          <button class="btn prim" id="btDriveTransferir">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h13"/><path d="m14 4 3 3-3 3"/><path d="M20 17H7"/><path d="m10 14-3 3 3 3"/></svg>
+            Transferir
+          </button>
+          <button class="btn ghost" id="btDriveTrocar">Trocar origem/destino</button>
+        </div>
+        <div class="sync-status" id="transfStatus"></div>
       </div>
     </div>
 

@@ -1301,6 +1301,39 @@ impl Backend {
                 });
                 Ok(resultado)
             }
+            "driveTransferir" => {
+                let o = a0.cloned().unwrap_or_else(|| json!({}));
+                let origem_remote = o.get("origemRemote").and_then(|v| v.as_str()).unwrap_or("");
+                let origem_caminho = o.get("origemCaminho").and_then(|v| v.as_str()).unwrap_or("");
+                let destino_remote = o.get("destinoRemote").and_then(|v| v.as_str()).unwrap_or("");
+                let destino_caminho = o.get("destinoCaminho").and_then(|v| v.as_str()).unwrap_or("");
+                let mover = o.get("mover").and_then(|v| v.as_bool()).unwrap_or(false);
+                let resultado = drive::transferir_entre_remotes(
+                    &self.config,
+                    origem_remote,
+                    origem_caminho,
+                    destino_remote,
+                    destino_caminho,
+                    mover,
+                )?;
+                let transferidos = resultado.get("transferidos").and_then(|v| v.as_u64()).unwrap_or(0);
+                let bytes = resultado.get("bytes").and_then(|v| v.as_u64()).unwrap_or(0);
+                let acao = if mover { "Movidos" } else { "Copiados" };
+                let destino = resultado.get("destino").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                self.log(
+                    "ok",
+                    "drive",
+                    format!("{acao}: {transferidos} arquivo(s), {} em {destino}.", crate::domain::tamanho_humano(bytes)),
+                );
+                self.atividade.push(Atividade {
+                    tipo: "Drive".into(),
+                    nome: format!("{transferidos} arquivo(s) entre drives"),
+                    feito: transferidos,
+                    total: transferidos,
+                    expira_ms: agora_ms() + 20_000,
+                });
+                Ok(resultado)
+            }
             "driveConfigurar" => {
                 drive::configurar(&self.config)?;
                 self.log("info", "drive", "Assistente `rclone config` aberto em uma janela.");

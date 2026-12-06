@@ -197,6 +197,91 @@ pub fn copiar_para_telegram(
     }))
 }
 
+/// Transfere arquivos/pastas entre dois remotes do rclone (ex.: `gdrive:` →
+/// `onedrive:`), sem passar pelo índice do Telegram. Copia por padrão; com
+/// `mover = true` usa `rclone move`. O rclone decide sozinho se a cópia é
+/// server-side (mesmo provedor) ou em streaming pelo PC.
+pub fn transferir_entre_remotes(
+    config: &Config,
+    origem_remote: &str,
+    origem_caminho: &str,
+    destino_remote: &str,
+    destino_caminho: &str,
+    mover: bool,
+) -> Result<Value, String> {
+    let or = origem_remote.trim().trim_end_matches(':');
+    let dr = destino_remote.trim().trim_end_matches(':');
+    if or.is_empty() || dr.is_empty() {
+        return Err("Escolha o remote de origem e o de destino.".into());
+    }
+    let origem_rel = origem_caminho.trim().trim_matches('/');
+    let destino_rel = destino_caminho.trim().trim_matches('/');
+    if or == dr && origem_rel == destino_rel {
+        return Err("Origem e destino são iguais. Escolha pastas diferentes.".into());
+    }
+    let origem = format!("{or}:{origem_rel}");
+    let destino = format!("{dr}:{destino_rel}");
+    let acao = if mover { "move" } else { "copy" };
+
+    let bin = rclone(config)?;
+    let mut cmd = Command::new(bin);
+    cmd.args([
+        acao,
+        &origem,
+        &destino,
+        "--use-json-log",
+        "--stats",
+        "1s",
+        "-v",
+    ]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let saida = cmd
+        .output()
+        .map_err(|e| format!("Falha ao executar o rclone: {e}"))?;
+    if !saida.status.success() {
+        let erro = String::from_utf8_lossy(&saida.stderr).trim().to_string();
+        return Err(if erro.is_empty() {
+            format!("rclone falhou (código {:?})", saida.status.code())
+        } else {
+            erro
+        });
+    }
+
+    // O rclone emite o progresso como JSON no stderr; a última linha com
+    // "stats" traz os totais finais da operação.
+    let mut bytes = 0u64;
+    let mut transferidos = 0u64;
+    let mut erros = 0u64;
+    let texto = String::from_utf8_lossy(&saida.stderr);
+    let texto_stdout = String::from_utf8_lossy(&saida.stdout);
+    for linha in texto.lines().chain(texto_stdout.lines()) {
+        let Ok(v) = serde_json::from_str::<Value>(linha.trim()) else { continue };
+        let Some(st) = v.get("stats") else { continue };
+        if let Some(b) = st.get("bytes").and_then(|x| x.as_u64()) {
+            bytes = b;
+        }
+        if let Some(t) = st.get("transfers").and_then(|x| x.as_u64()) {
+            transferidos = t;
+        }
+        if let Some(e) = st.get("errors").and_then(|x| x.as_u64()) {
+            erros = e;
+        }
+    }
+
+    Ok(json!({
+        "mover": mover,
+        "origem": origem,
+        "destino": destino,
+        "bytes": bytes,
+        "transferidos": transferidos,
+        "erros": erros,
+    }))
+}
+
 /// Abre o assistente `rclone config` em uma janela de terminal.
 pub fn configurar(config: &Config) -> Result<(), String> {
     let bin = rclone(config)?;

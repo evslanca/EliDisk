@@ -388,6 +388,10 @@ const AJUDAS = {
     titulo: 'Google Drive → Telegram',
     html: '<p>O EliDisk usa o <b>rclone</b> para navegar no seu Google Drive e copiar arquivos/pastas para o índice do Telegram.</p><p>Configure uma vez o remote do tipo <b>drive</b> (botão <i>Abrir rclone config</i> — é o assistente oficial do rclone, com login do Google). Depois escolha o remote, liste a pasta e copie.</p><p>A cópia baixa para um cache temporário, importa para o índice e limpa o cache. Arquivos grandes podem demorar.</p>',
   },
+  'drive-transferir': {
+    titulo: 'Transferir entre drives',
+    html: '<p>Move arquivos entre <b>remotes do rclone</b> (Google Drive, OneDrive, Dropbox, S3, etc.) sem passar pelo Telegram.</p><p>Escolha o remote e o caminho de <b>origem</b> e de <b>destino</b>; deixe o caminho vazio para usar a raiz. Marque <b>Mover</b> para remover da origem em vez de copiar.</p><p>Quando origem e destino são do mesmo provedor, o rclone faz a cópia <b>server-side</b> (rápida, sem baixar). Provedores diferentes transmitem pelo PC. Para outros remotes, use <i>Abrir rclone config</i>.</p>',
+  },
   mcp: {
     titulo: 'Servidor MCP',
     html: '<p>O EliDisk inclui um servidor <b>MCP (stdio)</b> completo: arquivos, contas, bots, clonagem, Google Drive, montagem, logs e diagnóstico ficam acessíveis para agentes de IA (OpenCode, Claude Desktop etc.).</p><p>Copie o JSON acima e adicione em <b>mcpServers</b> na configuração do agente. O comando abre o EliDisk em modo servidor, sem janela.</p><p>Desligue em Opções se não for usar.</p>',
@@ -1905,9 +1909,21 @@ async function carregarDrive() {
   if (!s) { st.textContent = 'Não foi possível consultar o rclone.'; return; }
   const sel = $('driveRemote');
   const atuais = [...new Set([...(s.remotes || []), s.remote].filter(Boolean))];
-  sel.innerHTML = atuais.map((r) => `<option value="${r}">${r}</option>`).join('') || '<option value="">— nenhum remote —</option>';
+  const opcoes = atuais.map((r) => `<option value="${r}">${r}</option>`).join('') || '<option value="">— nenhum remote —</option>';
+  sel.innerHTML = opcoes;
   if (s.remote && atuais.includes(s.remote)) sel.value = s.remote;
   driveAtual.remote = sel.value || s.remote || '';
+  // selects de transferência entre drives
+  const so = $('transfOrigemRemote');
+  const sd = $('transfDestinoRemote');
+  if (so && sd) {
+    const valorOrigem = so.value || s.remote || atuais[0] || '';
+    const valorDestino = sd.value || atuais.find((r) => r !== valorOrigem) || atuais[0] || '';
+    so.innerHTML = opcoes;
+    sd.innerHTML = opcoes;
+    so.value = valorOrigem;
+    sd.value = valorDestino;
+  }
   if (!driveAtual.pasta && s.pasta) { driveAtual.pasta = s.pasta; $('drivePasta').value = s.pasta; }
   st.textContent = s.rcloneOk
     ? `${s.versao || 'rclone'} · ${s.configurado ? 'remote ' + s.remote + ' pronto' : 'configure um remote do tipo drive'}`
@@ -1968,6 +1984,44 @@ $('btDriveCopiar').onclick = async () => {
   copiarDoDrive(pasta);
 };
 $('btDriveConfig').onclick = async () => { if (await chamar($('btDriveConfig'), 'driveConfigurar')) toast('Assistente do rclone aberto. Crie um remote do tipo drive.'); };
+
+// ---- transferir entre drives (rclone remote → remote) ----
+async function transferirEntreDrives() {
+  const origemRemote = $('transfOrigemRemote').value;
+  const destinoRemote = $('transfDestinoRemote').value;
+  if (!origemRemote || !destinoRemote) { toast('Escolha os remotes de origem e destino.', 'aviso'); return; }
+  const origemCaminho = $('transfOrigemCaminho').value.trim();
+  const destinoCaminho = $('transfDestinoCaminho').value.trim();
+  const mover = $('transfMover').checked;
+  const ok = await confirmar({
+    titulo: mover ? 'Mover entre drives?' : 'Copiar entre drives?',
+    texto: mover
+      ? 'Os arquivos serão transferidos para o destino e removidos da origem.'
+      : 'Os arquivos serão copiados para o destino; a origem permanece intacta.',
+    detalhe: `${origemRemote}:${origemCaminho || '/'} → ${destinoRemote}:${destinoCaminho || '/'}`,
+    confirmarTexto: mover ? 'Mover agora' : 'Copiar agora',
+  });
+  if (!ok) return;
+  const st = $('transfStatus');
+  st.textContent = 'Transferindo… isso pode demorar.';
+  const r = await chamar($('btDriveTransferir'), 'driveTransferir', {
+    origemRemote, origemCaminho, destinoRemote, destinoCaminho, mover,
+  });
+  if (!r) { st.textContent = 'Falhou. Veja o Registro para detalhes.'; return; }
+  const n = r.transferidos || 0;
+  const b = fmt(r.bytes || 0);
+  st.textContent = `${n} arquivo(s) ${mover ? 'movidos' : 'copiados'} · ${b} · destino ${r.destino}`;
+  toast(`${n} arquivo(s) ${mover ? 'movidos' : 'copiados'} (${b}).`, 'ok');
+}
+$('btDriveTransferir').onclick = transferirEntreDrives;
+$('btDriveTrocar').onclick = () => {
+  const a = $('transfOrigemRemote').value;
+  $('transfOrigemRemote').value = $('transfDestinoRemote').value;
+  $('transfDestinoRemote').value = a;
+  const ca = $('transfOrigemCaminho').value;
+  $('transfOrigemCaminho').value = $('transfDestinoCaminho').value;
+  $('transfDestinoCaminho').value = ca;
+};
 
 // ---- mcp ----
 async function carregarMcp() {

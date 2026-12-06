@@ -27,6 +27,9 @@ extras.
 - Explorador em **lista ou grade**, busca global, favoritos, tags de tipo
 - Lixeira com restaurar/excluir definitivo, exportar arquivo
 - Sincronização **automática** configurável (minutos), backup completo
+- **Transferência entre drives** (remotes do rclone: Google Drive, OneDrive,
+  Dropbox, S3…) com cópia server-side quando possível, opção de mover e
+  troca rápida de origem/destino
 - Temas claro/escuro, log de atividades exportável, toasts de confirmação
 - Pastas dedicadas por responsabilidade (ver `docs/ARQUITETURA.md`)
 
