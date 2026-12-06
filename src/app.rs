@@ -19,6 +19,7 @@ use crate::services::mount::{
 };
 use crate::services::registro::Registro;
 use crate::services::telegram::{EstadoLogin, TelegramMock, TelegramService};
+use crate::services::telegram_grammers::TelegramGrammers;
 use crate::services::webdav::{WebDavServer, WebDavState};
 use crate::services::{bots, diagnostico, drive, sync, winfsp};
 
@@ -36,7 +37,7 @@ struct Atividade {
 pub struct Backend {
     pub config: Config,
     pub store: Arc<Mutex<IndexStore>>,
-    pub telegram: TelegramMock,
+    pub telegram: Box<dyn TelegramService>,
     pub montador: Montador,
     pub dav: Option<WebDavServer>,
     pub clone: Option<CloneJob>,
@@ -95,7 +96,7 @@ impl Backend {
         let mut b = Self {
             config,
             store: Arc::new(Mutex::new(store)),
-            telegram: TelegramMock::default(),
+            telegram: Box::new(TelegramMock::default()),
             montador: Montador::default(),
             dav: None,
             clone: None,
@@ -138,6 +139,7 @@ impl Backend {
         if b.config.contas.is_empty() && !b.config.telefone.trim().is_empty() {
             b.garantir_conta_legada();
         }
+        b.atualizar_servico_telegram();
         b
     }
 
@@ -449,20 +451,38 @@ impl Backend {
             self.reconectando = false;
             let telefone = self.config.telefone.clone();
             self.telegram.restaurar_sessao(&telefone);
-            self.log("ok", "telegram", "Sessão restaurada automaticamente.");
-            self.ao_entrar();
+            if self.conectado() {
+                self.log("ok", "telegram", "Sessão restaurada automaticamente.");
+                self.ao_entrar();
+            } else {
+                self.log("aviso", "telegram", "Sessão salva não retomada (expirada ou sem rede) — faça login para reconectar.");
+            }
         }
 
-        // QR demonstrativo: simula a leitura do código depois de alguns segundos.
+        // QR: sonda a cada ~2,5s (mock conecta sozinho; real aguarda o scan).
         if self.telegram.estado() == &EstadoLogin::AguardandoQr
             && self.qr_iniciado_ms > 0
-            && agora.saturating_sub(self.qr_iniciado_ms) > 6_000
+            && agora.saturating_sub(self.qr_iniciado_ms) > 2_500
         {
-            self.qr_iniciado_ms = 0;
-            if self.telegram.confirmar_qr().is_ok() {
-                self.qr_data_url = None;
-                self.log("ok", "telegram", "QR Code lido (demonstração) — conectado.");
-                self.ao_entrar();
+            match self.telegram.confirmar_qr() {
+                Ok(()) => {
+                    self.qr_iniciado_ms = 0;
+                    self.qr_data_url = None;
+                    if self.telegram.real() {
+                        self.log("ok", "telegram", "QR Code lido — conectado via MTProto.");
+                    } else {
+                        self.log("ok", "telegram", "QR Code lido (demonstração) — conectado.");
+                    }
+                    self.ao_entrar();
+                }
+                Err(_) if self.telegram.estado() != &EstadoLogin::AguardandoQr => {
+                    // Expirou/cancelado no adapter: limpa para gerar outro.
+                    self.qr_iniciado_ms = 0;
+                    self.qr_data_url = None;
+                }
+                Err(_) => {
+                    self.qr_iniciado_ms = agora;
+                }
             }
         }
 
@@ -643,7 +663,15 @@ impl Backend {
         self.ultima_busca_ms = agora;
         self.ultima_pastas_ms = agora;
         self.ultima_sync_auto_ms = agora;
-        self.log("ok", "telegram", "Conectado ao Telegram (modo demonstração).");
+        self.log(
+            "ok",
+            "telegram",
+            if self.telegram.real() {
+                "Conectado ao Telegram (MTProto)."
+            } else {
+                "Conectado ao Telegram (modo demonstração)."
+            },
+        );
         if !self.config.montar_auto {
             self.log("info", "montagem", "Montagem automática desligada nas Opções.");
             return;
@@ -727,7 +755,15 @@ impl Backend {
                 self.telegram.iniciar_codigo(&telefone)?;
                 self.config.telefone = telefone.clone();
                 self.config.salvar();
-                self.log("info", "telegram", format!("Código de login solicitado para {telefone} (demonstração)."));
+                self.log(
+                    "info",
+                    "telegram",
+                    if self.telegram.real() {
+                        format!("Código de login solicitado via MTProto para {telefone}.")
+                    } else {
+                        format!("Código de login solicitado para {telefone} (demonstração).")
+                    },
+                );
                 Ok(json!({ "viaApp": true }))
             }
 
@@ -753,7 +789,15 @@ impl Backend {
                 let token = self.telegram.iniciar_qr()?;
                 self.qr_data_url = gerar_qr_data_url(&token);
                 self.qr_iniciado_ms = agora_ms();
-                self.log("info", "telegram", "QR Code gerado (demonstração: conecta sozinho em 6s).");
+                self.log(
+                    "info",
+                    "telegram",
+                    if self.telegram.real() {
+                        "QR Code gerado via MTProto — escaneie com o celular para conectar."
+                    } else {
+                        "QR Code gerado (demonstração: conecta sozinho em alguns segundos)."
+                    },
+                );
                 Ok(json!(true))
             }
 
@@ -1626,6 +1670,35 @@ impl Backend {
         Ok(json!({ "id": conta.id, "nome": conta.nome, "telefone": conta.telefone }))
     }
 
+    /// Escolhe o adapter da conta ativa: Grammers real quando api_id/api_hash
+    /// existem; senão, o mock de demonstração.
+    fn atualizar_servico_telegram(&mut self) {
+        let alvo = self.conta_ativa().map(|c| (c.id.clone(), c.api_id.clone(), c.api_hash.clone()));
+        self.telegram = match alvo {
+            Some((id, api_id, api_hash))
+                if !api_id.trim().is_empty() && !api_hash.trim().is_empty() =>
+            {
+                match api_id.trim().parse::<i32>() {
+                    Ok(id_num) => {
+                        let dir = Path::new(&self.config.pasta_dados).join("sessions");
+                        let _ = std::fs::create_dir_all(&dir);
+                        let sanit: String = id
+                            .chars()
+                            .map(|ch| if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' { ch } else { '_' })
+                            .collect();
+                        Box::new(TelegramGrammers::novo(
+                            id_num,
+                            api_hash,
+                            dir.join(format!("{sanit}.session")),
+                        )) as Box<dyn TelegramService>
+                    }
+                    Err(_) => Box::new(TelegramMock::default()),
+                }
+            }
+            _ => Box::new(TelegramMock::default()),
+        };
+    }
+
     fn conta_selecionar(&mut self, id: &str) -> Result<Value, String> {
         let conta = self
             .config
@@ -1644,10 +1717,15 @@ impl Backend {
         self.config.conta_ativa = id.to_string();
         self.config.telefone = conta.telefone.clone();
         self.config.sessao_salva = conta.sessao_salva;
+        self.atualizar_servico_telegram();
         if conta.sessao_salva {
             self.telegram.restaurar_sessao(&conta.telefone);
-            self.log("ok", "telegram", format!("Conta ativa: {} — sessão restaurada.", conta.nome));
-            self.ao_entrar();
+            if self.conectado() {
+                self.log("ok", "telegram", format!("Conta ativa: {} — sessão restaurada.", conta.nome));
+                self.ao_entrar();
+            } else {
+                self.log("aviso", "telegram", format!("Conta ativa: {}. Sessão não retomada — faça login.", conta.nome));
+            }
         } else {
             self.log("info", "telegram", format!("Conta ativa: {}. Faça login para conectar.", conta.nome));
         }
@@ -1664,6 +1742,7 @@ impl Backend {
             self.config.sessao_salva = false;
             self.config.telefone.clear();
             self.config.conta_ativa = self.config.contas.first().map(|c| c.id.clone()).unwrap_or_default();
+            self.atualizar_servico_telegram();
         }
         self.config.salvar();
         self.log("aviso", "telegram", "Conta removida do EliDisk. A sessão no Telegram não foi afetada.");
@@ -1700,6 +1779,10 @@ impl Backend {
             }
             self.config.salvar();
             self.log("ok", "telegram", "Credenciais MTProto salvas (api_id/api_hash).");
+            if self.config.conta_ativa == id {
+                self.atualizar_servico_telegram();
+                self.log("info", "telegram", "Adapter MTProto real ativo para esta conta — faça login para conectar.");
+            }
             Ok(json!(true))
         } else {
             Err("Conta não encontrada.".into())

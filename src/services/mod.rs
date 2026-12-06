@@ -7,5 +7,6 @@ pub mod mount;
 pub mod registro;
 pub mod sync;
 pub mod telegram;
+pub mod telegram_grammers;
 pub mod webdav;
 pub mod winfsp;

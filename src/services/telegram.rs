@@ -44,6 +44,10 @@ pub struct Conversa {
 }
 
 pub trait TelegramService {
+    /// `true` quando é o adapter MTProto real (Grammers); `false` no mock.
+    fn real(&self) -> bool {
+        false
+    }
     fn estado(&self) -> &EstadoLogin;
     fn telefone(&self) -> &str;
     /// Inicia login por código (mock: aceita qualquer telefone válido).
