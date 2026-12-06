@@ -207,9 +207,11 @@ class MediaPlayer {
       this.video.classList.add('oculto');
       this.audio.classList.remove('oculto');
       this._inicializarAudioContext();
+      this._mostrarVisualizador(true); // mostra visualizador em modo audio
     } else {
       this.audio.classList.add('oculto');
       this.video.classList.remove('oculto');
+      this._mostrarVisualizador(false);
     }
     this._carregarComAuth(url);
   }
@@ -259,7 +261,7 @@ class MediaPlayer {
     if (!this.analisador || !this.ctx || this.media !== this.audio) return;
     this.animId = requestAnimationFrame(() => this._animarVisualizador());
     this.analisador.getByteFrequencyData(this.dadosAudio);
-    const w = this.canvas.width = this.container.clientWidth;
+    const w = this.canvas.width = Math.max(1, this.container.clientWidth || this.container.offsetWidth || 400);
     const h = this.canvas.height = 80;
     this.ctx.fillStyle = '#000';
     this.ctx.fillRect(0, 0, w, h);
@@ -275,14 +277,20 @@ class MediaPlayer {
     }
   }
 
+  _mostrarVisualizador(mostrar) {
+    if (this.visualizadorEl) this.visualizadorEl.classList.toggle('oculto', !mostrar);
+  }
+
   // ========== AÃ§Ãµes de botÃµes ==========
 
   playPause() {
     if (!this.media) return;
     if (this.media.paused) {
       this.media.play().catch(() => {});
+      if (!this.ehVideo) this._mostrarVisualizador(true);
     } else {
       this.media.pause();
+      if (!this.ehVideo) this._mostrarVisualizador(false);
     }
   }
 
@@ -361,6 +369,7 @@ class MediaPlayer {
     this.playIco?.classList.toggle('oculto', !pausado);
     this.pauseIco?.classList.toggle('oculto', pausado);
     this.playPauseBtn?.setAttribute('aria-label', pausado ? 'Play (EspaÃ§o)' : 'Pause (EspaÃ§o)');
+    if (!this.ehVideo) this._mostrarVisualizador(!pausado);
   }
 
   _atualizarProgresso() {
@@ -538,6 +547,7 @@ class MediaPlayer {
       this.media.currentTime = 0;
       this.media.play().catch(() => {});
     } else {
+      if (!this.ehVideo) this._mostrarVisualizador(false);
       this.opcoes.onEnded?.();
     }
   }
@@ -564,6 +574,7 @@ class MediaPlayer {
     this.progressoBufferEl.style.width = '0%';
     this.tempoAtualEl.textContent = '0:00';
     this.tempoTotalEl.textContent = '0:00';
+    this._mostrarVisualizador(false);
   }
 
   destruir() {
