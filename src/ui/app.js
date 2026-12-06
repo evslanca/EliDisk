@@ -891,30 +891,69 @@ function render(s) {
       }
 
       const el = document.createElement('div');
-      el.className = 'transfItem st-' + (t.status || 'rodando');
+      const isPaused = t.status === 'pausada' || t.mensagem?.includes('pausad');
+      const statusClass = isPaused ? 'pausada' : (t.status || 'rodando');
+      el.className = 'transfItem st-' + statusClass + (isPaused ? ' transfPaused' : '');
+      el.dataset.transferId = t.id;
+
+      // Progresso de chunk/parte se disponível
+      const chunkInfo = (t.chunkAtual && t.chunkTotal) ? `<span class="transfDetalheItem"><span class="transfDetalheLabel">Parte:</span> ${t.chunkAtual} / ${t.chunkTotal}</span>` : '';
+      const arquivoAtual = t.arquivoAtual && t.arquivoAtual !== t.nome ? `<span class="transfDetalheItem"><span class="transfDetalheLabel">Arquivo:</span> ${t.arquivoAtual}</span>` : '';
+      const velocidade = t.velocidadeBps ? `<span class="transfSpeedIndicator"><span class="dot"></span> ${fmt(t.velocidadeBps)}/s</span>` : '';
+
       el.innerHTML = `
         <span class="transfTipo ${t.direcao === 'enviar' ? 'enviando' : 'baixando'}">
           ${t.direcao === 'enviar' ? '↑ Enviando' : '↓ Baixando'}
         </span>
-        <span class="transfNome" title="${t.caminhoVirtual || t.nome}">${t.nome}</span>
+        <span class="transfNome" title="${t.caminhoVirtual || t.nome}">
+          ${t.nome}
+          <span class="transfExpandir" title="Expandir detalhes">▼</span>
+        </span>
         <div class="transfMeta">
           <div class="transfBarra"><div class="transfBarraFill" style="width:${pct.toFixed(1)}%"></div></div>
-          <span class="transfVelocidade">${fmt(t.feito || 0)} / ${fmt(t.total || 0)}</span>
-          <span class="transfEta">${etaTxt}</span>
+          <div class="transfMetaLinha">
+            <span class="transfVelocidade">${fmt(t.feito || 0)} / ${fmt(t.total || 0)}</span>
+            <span class="transfEta">${etaTxt}</span>
+            ${velocidade}
+          </div>
         </div>
         <div class="transfAcoes"></div>
+        <div class="transfDetalhe" style="display:none">
+          ${chunkInfo}
+          ${arquivoAtual}
+          <span class="transfDetalheItem"><span class="transfDetalheLabel">ID:</span> ${t.id.slice(0,12)}…</span>
+          <span class="transfDetalheItem"><span class="transfDetalheLabel">Iniciado:</span> ${t.iniciado_ms ? new Date(t.iniciado_ms).toLocaleTimeString('pt-BR') : '—'}</span>
+        </div>
       `;
+
+      // Toggle detalhes ao clicar no nome/expandir
+      const expandir = el.querySelector('.transfExpandir');
+      const detalhe = el.querySelector('.transfDetalhe');
+      expandir.onclick = (e) => {
+        e.stopPropagation();
+        const aberto = detalhe.style.display !== 'none';
+        detalhe.style.display = aberto ? 'none' : 'flex';
+        el.classList.toggle('detalhado', !aberto);
+      };
+
       const ac = el.querySelector('.transfAcoes');
-      if (t.status === 'rodando') {
-        ac.appendChild(criarBtn('Cancelar', 'sec sm', () => cancelarTransferencia(t.id)));
-        ac.appendChild(criarBtn('', 'ghost sm ico', () => pausarTransferencia(t.id), 'Pausar', 'pause'));
+      // Mini-botões de ação (icon-only)
+      const acoesMini = document.createElement('div');
+      acoesMini.className = 'transfAcoesMini';
+      if (t.status === 'rodando' || isPaused) {
+        acoesMini.appendChild(criarBtn('', 'ico', () => cancelarTransferencia(t.id), 'Cancelar', 'delete'));
+        acoesMini.appendChild(criarBtn('', isPaused ? 'prim ico' : 'ghost ico',
+          () => isPaused ? retomarTransferencia(t) : pausarTransferencia(t.id),
+          isPaused ? 'Retomar' : 'Pausar', isPaused ? 'play' : 'pause'));
       } else if (t.retomavel) {
-        ac.appendChild(criarBtn('Retomar', 'prim sm', () => retomarTransferencia(t), null, 'play'));
-        ac.appendChild(criarBtn('', 'ghost sm ico', () => reiniciarTransferencia(t), 'Reiniciar', 'restart'));
-        ac.appendChild(criarBtn('', 'danger sm ico', () => limparTransferencia(t.id), 'Remover', 'delete'));
+        acoesMini.appendChild(criarBtn('', 'prim ico', () => retomarTransferencia(t), 'Retomar', 'play'));
+        acoesMini.appendChild(criarBtn('', 'ghost ico', () => reiniciarTransferencia(t), 'Reiniciar do início', 'restart'));
+        acoesMini.appendChild(criarBtn('', 'danger ico', () => limparTransferencia(t.id), 'Remover da lista', 'delete'));
       } else {
-        ac.appendChild(criarBtn('', 'danger sm ico', () => limparTransferencia(t.id), 'Remover', 'delete'));
+        acoesMini.appendChild(criarBtn('', 'danger ico', () => limparTransferencia(t.id), 'Remover da lista', 'delete'));
       }
+      ac.appendChild(acoesMini);
+
       if (t.status === 'erro' && t.mensagem) {
         const e = document.createElement('div');
         e.className = 'transfErro';
