@@ -481,6 +481,14 @@ impl Backend {
 
     // ---------- estado enviado à UI ----------
 
+    /// Estado mínimo usado pela bandeja enquanto a janela está oculta.
+    /// Evita reconstruir o snapshot completo do app só para atualizar o menu.
+    pub(crate) fn estado_bandeja(&self) -> (bool, &str, bool) {
+        let montado = self.montador.montado();
+        let letra = if montado { self.montador.letra.as_str() } else { "" };
+        (montado, letra, self.conectado())
+    }
+
     pub fn estado_json(&self) -> Value {
         let conectado = self.conectado();
         let store = self.store.lock().unwrap();

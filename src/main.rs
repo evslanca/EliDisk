@@ -25,6 +25,7 @@ use wry::WebViewBuilder;
 use app::Backend;
 
 const INTERVALO_TICK: Duration = Duration::from_millis(400);
+const INTERVALO_TICK_BANDEJA: Duration = Duration::from_secs(1);
 const INTERVALO_ESTADO: Duration = Duration::from_millis(1_000);
 const LIMITE_IPC_BYTES: usize = 36 * 1024 * 1024;
 
@@ -76,6 +77,10 @@ impl Shell {
     }
 
     fn push_estado(&mut self) {
+        if self.oculta_bandeja {
+            self.atualizar_bandeja_minima();
+            return;
+        }
         let estado = self.backend.estado_json();
         self.atualizar_bandeja(&estado);
         let Ok(json_estado) = serde_json::to_string(&estado) else {
@@ -102,13 +107,25 @@ impl Shell {
         icone.atualizar(montado, letra, conectado);
     }
 
+    fn atualizar_bandeja_minima(&mut self) {
+        let (montado, letra, conectado) = self.backend.estado_bandeja();
+        if let Some(icone) = self.bandeja.as_mut() {
+            icone.atualizar(montado, letra, conectado);
+        }
+    }
+
     fn mostrar_janela(&mut self) {
+        let estava_oculta = self.oculta_bandeja;
         if let Some(janela) = &self.janela {
             janela.set_minimized(false);
             janela.set_visible(true);
             janela.focus_window();
         }
         self.oculta_bandeja = false;
+        if estava_oculta {
+            self.ultimo_estado.clear();
+            self.push_estado();
+        }
     }
 
     /// Fecha a janela e continua na bandeja (como o original). Na primeira
@@ -302,6 +319,8 @@ impl ApplicationHandler<UserEvent> for Shell {
                     self.backend.log("erro", "app", "Ícone da bandeja não criado — fechar a janela encerra o EliDisk.");
                     janela.set_visible(true);
                     self.oculta_bandeja = false;
+                } else {
+                    self.oculta_bandeja = self.iniciar_oculto;
                 }
                 self.janela = Some(janela);
                 self.push_estado();
@@ -341,10 +360,6 @@ impl ApplicationHandler<UserEvent> for Shell {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        if self.ultimo_tick.elapsed() >= INTERVALO_TICK {
-            self.ultimo_tick = Instant::now();
-            self.backend.tick();
-        }
         if !self.oculta_bandeja
             && self
                 .janela
@@ -354,11 +369,20 @@ impl ApplicationHandler<UserEvent> for Shell {
         {
             self.minimizar_para_bandeja();
         }
+        let intervalo_tick = if self.oculta_bandeja {
+            INTERVALO_TICK_BANDEJA
+        } else {
+            INTERVALO_TICK
+        };
+        if self.ultimo_tick.elapsed() >= intervalo_tick {
+            self.ultimo_tick = Instant::now();
+            self.backend.tick();
+        }
         if self.ultimo_push.elapsed() >= INTERVALO_ESTADO {
             self.ultimo_push = Instant::now();
             self.push_estado();
         }
-        event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + INTERVALO_TICK));
+        event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + intervalo_tick));
     }
 
 }
