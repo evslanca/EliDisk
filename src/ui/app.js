@@ -24,6 +24,31 @@ const fmt = (b) => {
 
 const quando = (t) => (t ? new Date(t).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '');
 
+// ---------- Estado vazio unificado ----------
+const ICONES_VAZIO = {
+  arquivos: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2.2h7.5A2.5 2.5 0 0 1 21 9.7v7.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5Z"/></svg>',
+  pastas: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2.2h7.5A2.5 2.5 0 0 1 21 9.7v7.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5Z"/><path d="M12 11v5M9.5 13.5h5"/></svg>',
+  contas: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
+  transferencias: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M20 16v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3"/></svg>',
+  bots: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M12 4v4M8 14h8M8 18h8"/></svg>',
+  drives: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="6.5" width="19" height="11" rx="2.5"/><path d="M6 12h.01M9.5 12h.01"/><path d="M15 12h4.5"/></svg>',
+  notificacoes: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>',
+  padrao: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/></svg>'
+};
+function renderVazioEstado(tipo, titulo, descricao, acaoPrimaria, semBorda) {
+  const ico = ICONES_VAZIO[tipo] || ICONES_VAZIO.padrao;
+  const classe = semBorda ? 'vazioEstado sem-borda' : 'vazioEstado';
+  let html = `<div class="${classe}"><div class="vazioIco">${ico}</div>`;
+  if (titulo) html += `<div class="vazioTitulo">${titulo}</div>`;
+  if (descricao) html += `<div class="vazioDesc">${descricao}</div>`;
+  if (acaoPrimaria) {
+    const acaoHtml = (acaoPrimaria instanceof HTMLElement) ? acaoPrimaria.outerHTML : acaoPrimaria;
+    html += `<div class="acoes">${acaoHtml}</div>`;
+  }
+  html += '</div>';
+  return html;
+}
+
 // ---------- notificações locais + toast do design system ----------
 const notifsLocais = [];
 // Rastreia transferências já notificadas para evitar toasts duplicados.
@@ -38,15 +63,27 @@ function registrarNotificacao(nivel, mensagem, area) {
   if (notifsLocais.length > 60) notifsLocais.length = 60;
   renderSino();
 }
-function toast(msg, tipo) {
+function toast(msg, tipo, opcoes) {
   const nivel = nivelToast(tipo);
   const t = $('toast');
   const ico = { ok: '✓', erro: '!', aviso: '!', info: 'i' }[nivel];
-  t.innerHTML = '<span class="toastIco"></span><span class="toastMsg"></span>';
+  let html = '<span class="toastIco"></span><span class="toastMsg"></span>';
+  if (opcoes?.acao) {
+    html += `<button class="toastAcao btn prim sm" data-toast-acao="${opcoes.acao}">${opcoes.label || 'Ação'}</button>`;
+  }
+  t.innerHTML = html;
   t.querySelector('.toastIco').textContent = ico;
   t.querySelector('.toastMsg').textContent = msg;
   t.className = 'toast ' + nivel;
-  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.add('oculto'), nivel === 'erro' ? 7000 : 4000);
+  if (opcoes?.acao) {
+    t.querySelector('[data-toast-acao]').onclick = (e) => {
+      e.stopPropagation();
+      opcoes.fn?.();
+      t.classList.add('oculto');
+    };
+  }
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => t.classList.add('oculto'), nivel === 'erro' ? 10000 : 5000);
   registrarNotificacao(nivel, msg);
 }
 
@@ -606,7 +643,7 @@ function renderNotificacoes() {
   ].filter((a) => notifFiltro === 'todas' || a.nivel === notifFiltro)
    .sort((a, b) => b.quando - a.quando).slice(0, 60);
   lista.innerHTML = '';
-  if (!itens.length) { lista.innerHTML = '<p class="vazio">Nenhuma notificação aqui.</p>'; return; }
+  if (!itens.length) { lista.innerHTML = renderVazioEstado('notificacoes', 'Nenhuma notificação', 'Todas as notificações aparecem aqui quando houver algo novo.'); return; }
   const ico = { ok: '✓', erro: '!', aviso: '!', info: 'i' };
   for (const a of itens) {
     const b = document.createElement('button');
@@ -767,7 +804,17 @@ function render(s) {
       if (t.status === 'concluida') {
         toast(`${t.direcao === 'enviar' ? 'Enviado' : 'Baixado'}: ${t.nome}`, 'ok');
       } else {
-        toast(`Falha em ${t.nome}: ${t.mensagem}`, 'erro');
+        const msg = `Falha em ${t.nome}: ${t.mensagem}`;
+        const ehFloodWait = /aguard(ar|e)|floodwait|segundos?|tente de novo/i.test(t.mensagem);
+        if (ehFloodWait) {
+          toast(msg, 'erro', {
+            acao: 'retry',
+            label: 'Tentar de novo',
+            fn: () => reiniciarTransferencia(t)
+          });
+        } else {
+          toast(msg, 'erro');
+        }
       }
     }
   }
@@ -1017,7 +1064,7 @@ function desenharPastas(lista) {
   if (assin === pastasAssin) return;
   pastasAssin = assin;
   const el = $('listaPastas');
-  if (!lista.length) { el.innerHTML = '<p class="vazio">Nenhuma pasta ainda. Crie uma pasta na unidade ou um canal privado no Telegram.</p>'; return; }
+  if (!lista.length) { el.innerHTML = renderVazioEstado('pastas', 'Nenhuma pasta', 'Crie uma pasta na unidade ou um canal privado no Telegram para começar a sincronizar.', criarBtn('Nova pasta', 'prim', () => { irParaTela('ferramentas'); mostrarFerramenta('contas'); $('btNovaPasta').click(); })); return; }
   el.innerHTML = '';
   for (const p of lista) {
     const row = document.createElement('div');
@@ -1040,7 +1087,7 @@ function desenharConversas() {
   const f = $('filtroConv').value.trim().toLowerCase();
   lista.innerHTML = '';
   const mostrar = conversas.filter((c) => !f || c.title.toLowerCase().includes(f));
-  if (!mostrar.length) { lista.innerHTML = '<p class="vazio">Nenhuma conversa encontrada.</p>'; return; }
+  if (!mostrar.length) { lista.innerHTML = renderVazioEstado('contas', f ? 'Nenhuma conversa encontrada' : 'Nenhuma conversa', f ? 'Tente outro termo de busca.' : 'Abra esta aba conectado para carregar suas conversas.'); return; }
   for (const c of mostrar) {
     const el = document.createElement('label');
     el.className = 'conv';
@@ -1146,12 +1193,11 @@ function desenharArquivos(r) {
   if (!r.pastas.length && !r.itens.length) {
     const tituloVazio = arq.lixeira ? 'Lixeira vazia' : arq.busca ? 'Nada encontrado' : 'Nenhum arquivo aqui';
     const textoVazio = arq.lixeira ? 'Itens excluídos aparecem aqui para restaurar.' : arq.busca ? 'Tente outro termo ou limpe a busca.' : 'Crie uma pasta ou adicione arquivos do Windows.';
-    const botoesVazios = !arq.lixeira && !arq.busca ? '<div class="acoes"><button class="sec" data-acao="nova">Nova pasta</button><button class="prim" data-acao="importar">Adicionar arquivos</button></div>' : '';
-    tab.innerHTML = `<div class="vazioEstado"><span class="vazioTitulo">${tituloVazio}</span><span>${textoVazio}</span>${botoesVazios}</div>`;
-    const bn = tab.querySelector('[data-acao="nova"]');
-    if (bn) bn.onclick = () => $('btNovaPasta').click();
-    const bi = tab.querySelector('[data-acao="importar"]');
-    if (bi) bi.onclick = () => $('btImportar').click();
+    let acao = '';
+    if (!arq.lixeira && !arq.busca) {
+      acao = criarBtn('Nova pasta', 'sec', () => $('btNovaPasta').click()) + criarBtn('Adicionar arquivos', 'prim', () => $('btImportar').click());
+    }
+    tab.innerHTML = renderVazioEstado('arquivos', tituloVazio, textoVazio, acao, true);
   }
   for (const p of r.pastas || []) {
     const row = document.createElement('div');
@@ -1704,9 +1750,8 @@ function renderContas(lista) {
   assinContas = assin;
   const el = $('listaContas');
   if (!lista.length) {
-    el.innerHTML = '<div class="vazioEstado"><span class="vazioTitulo">Nenhuma conta</span><span>Adicione a primeira conta abaixo.</span><div class="acoes"><button class="prim" data-acao="foco">Adicionar conta</button></div></div>';
-    const bf = el.querySelector('[data-acao="foco"]');
-    if (bf) bf.onclick = () => { $('contaNome').scrollIntoView({ behavior: 'smooth', block: 'center' }); $('contaNome').focus(); };
+    const btn = criarBtn('Adicionar conta', 'prim', () => { $('contaNome').scrollIntoView({ behavior: 'smooth', block: 'center' }); $('contaNome').focus(); });
+    el.innerHTML = renderVazioEstado('contas', 'Nenhuma conta', 'Adicione a primeira conta abaixo.', btn);
     return;
   }
   el.innerHTML = '';
@@ -1833,7 +1878,7 @@ function renderContasTransferencias(lista) {
   if (assin === assinCtf) return;
   assinCtf = assin;
   if (!lista.length) {
-    el.innerHTML = '<p class="vazio">Nenhuma transferência entre contas.</p>';
+    el.innerHTML = renderVazioEstado('transferencias', 'Nenhuma transferência entre contas', 'Selecione um arquivo, origem e destino para começar.');
     return;
   }
   el.innerHTML = '';
@@ -1974,12 +2019,11 @@ function renderBots(lista) {
   const filtro = ($('botFiltro')?.value || '').trim().toLowerCase();
   const visiveis = filtro ? lista.filter((b) => (b.nome + ' ' + (b.username || '')).toLowerCase().includes(filtro)) : lista;
   if (!lista.length) {
-    el.innerHTML = '<div class="vazioEstado"><span class="vazioTitulo">Nenhum bot</span><span>Crie um no @BotFather e cadastre abaixo.</span><div class="acoes"><button class="prim" data-acao="foco">Cadastrar bot</button></div></div>';
-    const bf = el.querySelector('[data-acao="foco"]');
-    if (bf) bf.onclick = () => { limparFormBot(); $('botNome').scrollIntoView({ behavior: 'smooth', block: 'center' }); setTimeout(() => $('botNome').focus(), 250); };
+    const btn = criarBtn('Cadastrar bot', 'prim', () => { limparFormBot(); $('botNome').scrollIntoView({ behavior: 'smooth', block: 'center' }); setTimeout(() => $('botNome').focus(), 250); });
+    el.innerHTML = renderVazioEstado('bots', 'Nenhum bot', 'Crie um no @BotFather e cadastre abaixo.', btn);
     return;
   }
-  if (!visiveis.length) { el.innerHTML = '<p class="vazio">Nenhum bot combina com o filtro.</p>'; return; }
+  if (!visiveis.length) { el.innerHTML = renderVazioEstado('bots', 'Nenhum bot encontrado', 'Tente outro termo de filtro.'); return; }
   el.innerHTML = '';
   for (const b of visiveis) {
     const row = document.createElement('div');
@@ -2094,7 +2138,7 @@ async function listarDrive() {
   driveAtual = { remote, pasta: caminho, itens };
   const tab = $('driveTabela');
   tab.innerHTML = '';
-  if (!itens.length) { tab.innerHTML = '<p class="vazio">Pasta vazia (ou sem permissão).</p>'; return; }
+  if (!itens.length) { tab.innerHTML = renderVazioEstado('drives', 'Pasta vazia', 'Pasta vazia (ou sem permissão).'); return; }
   for (const it of itens) {
     const row = document.createElement('div');
     row.className = 'linhaT';

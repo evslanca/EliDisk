@@ -123,8 +123,11 @@ button.feito { box-shadow: 0 0 0 2px var(--ds-ok), 0 6px 16px #00000059 !importa
 .paletaItem span { color: var(--ds-suave); font-size: 12px; }
 .paletaItem:hover, .paletaItem.sel { background: color-mix(in srgb, var(--ciano) 8%, transparent); }
 .vazioEstado { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; border: 1.5px dashed var(--ds-borda); border-radius: var(--ds-raio-lg); padding: 26px 16px; color: var(--ds-suave); font-size: 13px; }
+.vazioEstado .vazioIco { width: 48px; height: 48px; color: var(--ds-suave); opacity: 0.6; flex: none; }
 .vazioEstado .vazioTitulo { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--ds-suave); }
+.vazioEstado .vazioDesc { color: var(--ds-suave); max-width: 280px; line-height: 1.5; }
 .vazioEstado .acoes { justify-content: center; margin-top: 4px; }
+.vazioEstado.sem-borda { border: 0; padding: 16px 8px; background: none; }
 .pontoStat { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; background: var(--ds-borda); vertical-align: 1px; }
 .pontoStat.ok { background: var(--ds-ok); }
 .pontoStat.warn { background: var(--ds-aviso); }
@@ -258,6 +261,8 @@ button.feito { box-shadow: 0 0 0 2px var(--ds-ok), 0 6px 16px #00000059 !importa
 .toast.info .toastIco { background: var(--ds-acento); }
 .toast.erro { border-color: var(--ds-erro); color: color-mix(in srgb, var(--rosa) 75%, #fff); }
 .toast.erro .toastIco { background: var(--ds-erro); color: #fff; }
+.toast .toastAcao { margin-left: var(--ds-espaco-2); flex: none; }
+.toast .toastAcao:hover { filter: brightness(1.1); }
 
 /* ---------- explorador: seleção, bulk, arrastar e grade ---------- */
 #arqTabela .linhaT { grid-template-columns: 26px 44px minmax(0, 1fr) 90px minmax(0, 1.1fr) auto; }
