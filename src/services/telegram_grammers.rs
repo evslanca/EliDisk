@@ -45,58 +45,124 @@ struct SessaoArquivo {
 }
 
 impl SessaoArquivo {
-    fn carregar(caminho: &Path) -> Self {
-        let mut dados = SessionData::default();
-        if let Ok(txt) = std::fs::read_to_string(caminho) {
-            if let Ok(v) = serde_json::from_str::<Value>(&txt) {
-                if let Some(dc) = v.get("home_dc").and_then(Value::as_i64) {
-                    dados.home_dc = dc as i32;
-                }
-                if let Some(arr) = v.get("dc_options").and_then(Value::as_array) {
-                    for item in arr {
-                        let id = item.get("id").and_then(Value::as_i64).unwrap_or(0) as i32;
-                        let ipv4 = item
-                            .get("ipv4")
-                            .and_then(Value::as_str)
-                            .and_then(|s| std::net::SocketAddrV4::from_str(s).ok());
-                        let ipv6 = item
-                            .get("ipv6")
-                            .and_then(Value::as_str)
-                            .and_then(|s| std::net::SocketAddrV6::from_str(s).ok());
-                        if id == 0 || ipv4.is_none() {
-                            continue;
-                        }
-                        let auth_key = item
-                            .get("auth_key")
-                            .and_then(Value::as_str)
-                            .and_then(|s| base64::engine::general_purpose::STANDARD.decode(s).ok())
-                            .and_then(|b| <[u8; 256]>::try_from(b.as_slice()).ok());
-                        dados.dc_options.insert(
-                            id,
-                            DcOption {
-                                id,
-                                ipv4: ipv4.unwrap(),
-                                ipv6: ipv6.unwrap_or_else(|| {
-                                    std::net::SocketAddrV6::from_str("[::1]:443").unwrap()
-                                }),
-                                auth_key,
-                            },
-                        );
+    fn carregar(caminho: &Path) -> Result<Self, io::Error> {
+        let conteudo = match std::fs::read_to_string(caminho) {
+            Ok(txt) => Some(txt),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e),
+        };
+
+        let mut migrar_legado = false;
+        let dados = match conteudo {
+            None => SessionData::default(),
+            Some(txt) => {
+                let envelope = serde_json::from_str::<Value>(&txt)
+                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+                let sessao = if envelope.get("version").is_some()
+                    || envelope.get("sessionEnc").is_some()
+                {
+                    if envelope.get("version").and_then(Value::as_i64) != Some(1) {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "versão da sessão Telegram protegida não suportada",
+                        ));
                     }
-                }
+                    let cifrado = envelope
+                        .get("sessionEnc")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| {
+                            io::Error::new(
+                                io::ErrorKind::InvalidData,
+                                "conteúdo protegido da sessão Telegram ausente",
+                            )
+                        })?;
+                    let claro = crate::infra::segredo::revelar(cifrado).ok_or_else(|| {
+                        io::Error::new(
+                            io::ErrorKind::PermissionDenied,
+                            "não foi possível descriptografar a sessão Telegram com a conta Windows atual",
+                        )
+                    })?;
+                    serde_json::from_str::<Value>(&claro)
+                        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?
+                } else {
+                    migrar_legado = true;
+                    envelope
+                };
+                Self::interpretar(sessao)?
             }
-        }
-        Self {
+        };
+
+        let sessao = Self {
             dados: Mutex::new(dados),
             caminho: caminho.to_path_buf(),
+        };
+        if migrar_legado {
+            if let Err(e) = sessao.persistir() {
+                // Não deixe uma sessão legada em texto claro no disco se a
+                // proteção não estiver disponível. O usuário terá de entrar
+                // novamente caso a migração não possa ser concluída.
+                let _ = std::fs::remove_file(caminho);
+                return Err(io::Error::new(
+                    e.kind(),
+                    format!("falha ao proteger sessão Telegram legada; arquivo removido: {e}"),
+                ));
+            }
         }
+        Ok(sessao)
     }
 
-    fn persistir(&self) {
-        let dados = match self.dados.lock() {
-            Ok(d) => d,
-            Err(_) => return,
-        };
+    fn interpretar(v: Value) -> Result<SessionData, io::Error> {
+        let mut dados = SessionData::default();
+        if let Some(dc) = v
+            .get("home_dc")
+            .and_then(Value::as_i64)
+            .and_then(|dc| i32::try_from(dc).ok())
+        {
+            dados.home_dc = dc;
+        }
+        if let Some(arr) = v.get("dc_options").and_then(Value::as_array) {
+            for item in arr {
+                let Some(id) = item
+                    .get("id")
+                    .and_then(Value::as_i64)
+                    .and_then(|id| i32::try_from(id).ok())
+                    .filter(|id| *id != 0)
+                else {
+                    continue;
+                };
+                let Some(ipv4) = item
+                    .get("ipv4")
+                    .and_then(Value::as_str)
+                    .and_then(|s| std::net::SocketAddrV4::from_str(s).ok())
+                else {
+                    continue;
+                };
+                let ipv6 = item
+                    .get("ipv6")
+                    .and_then(Value::as_str)
+                    .and_then(|s| std::net::SocketAddrV6::from_str(s).ok())
+                    .unwrap_or_else(|| std::net::SocketAddrV6::from_str("[::1]:443").unwrap());
+                let auth_key = item
+                    .get("auth_key")
+                    .and_then(Value::as_str)
+                    .and_then(|s| base64::engine::general_purpose::STANDARD.decode(s).ok())
+                    .and_then(|b| <[u8; 256]>::try_from(b.as_slice()).ok());
+                dados.dc_options.insert(
+                    id,
+                    DcOption {
+                        id,
+                        ipv4,
+                        ipv6,
+                        auth_key,
+                    },
+                );
+            }
+        }
+        Ok(dados)
+    }
+
+    fn persistir(&self) -> Result<(), io::Error> {
+        let dados = self.trancar()?;
         let lista: Vec<Value> = dados
             .dc_options
             .values()
@@ -111,10 +177,23 @@ impl SessaoArquivo {
             })
             .collect();
         let txt = json!({ "home_dc": dados.home_dc, "dc_options": lista }).to_string();
+        let cifrado = crate::infra::segredo::proteger(&txt).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::Other,
+                "DPAPI indisponível; sessão Telegram não foi gravada",
+            )
+        })?;
+        let envelope = json!({ "version": 1, "sessionEnc": cifrado }).to_string();
         let tmp = self.caminho.with_extension("tmp");
-        if std::fs::write(&tmp, txt).is_ok() {
-            let _ = std::fs::rename(&tmp, &self.caminho);
+        if let Err(e) = std::fs::write(&tmp, envelope) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
         }
+        if let Err(e) = std::fs::rename(&tmp, &self.caminho) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+        Ok(())
     }
 
     fn trancar(&self) -> Result<std::sync::MutexGuard<'_, SessionData>, io::Error> {
@@ -134,7 +213,7 @@ impl Session for SessaoArquivo {
     fn set_home_dc_id(&self, dc_id: i32) -> BoxFuture<'_, Result<(), io::Error>> {
         Box::pin(async move {
             self.trancar()?.home_dc = dc_id;
-            self.persistir();
+            self.persistir()?;
             Ok(())
         })
     }
@@ -147,7 +226,7 @@ impl Session for SessaoArquivo {
         let dc_option = dc_option.clone();
         Box::pin(async move {
             self.trancar()?.dc_options.insert(dc_option.id, dc_option);
-            self.persistir();
+            self.persistir()?;
             Ok(())
         })
     }
@@ -252,7 +331,10 @@ impl TelegramGrammers {
         if let Some(pai) = self.session_path.parent() {
             let _ = std::fs::create_dir_all(pai);
         }
-        let session = std::sync::Arc::new(SessaoArquivo::carregar(&self.session_path));
+        let session = std::sync::Arc::new(
+            SessaoArquivo::carregar(&self.session_path)
+                .map_err(|e| format!("não foi possível carregar a sessão Telegram: {e}"))?,
+        );
         let pool = SenderPool::new(session.clone(), self.api_id);
         let client = Client::new(pool.handle.clone());
         let SenderPool {
