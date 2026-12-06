@@ -419,6 +419,10 @@ const AJUDAS = {
     titulo: 'Transferir entre contas',
     html: '<p>Copie um arquivo que já está no Telegram de uma conta para as <b>Mensagens salvas</b> de outra. O EliDisk baixa o arquivo da conta de <b>origem</b> para um temporário e reenvia pela conta de <b>destino</b>.</p><p>As duas contas precisam estar <b>conectadas</b> (a de destino precisa ter feito login neste computador). O progresso aparece abaixo, com opção de cancelar; a origem não é apagada.</p><p>Se o arquivo ainda não foi enviado ao Telegram (sem mensagem associada), envie-o primeiro pela aba Arquivos.</p>',
   },
+  'busca-operadores': {
+    titulo: 'Operadores de busca inteligente',
+    html: '<p>A busca aceita texto livre (nome, caminho) e operadores especiais:</p><ul style="margin:8px 0 0 18px;line-height:1.7"><li><b>tipo:video</b> · <b>tipo:imagem</b> · <b>tipo:audio</b> · <b>tipo:documento</b> · <b>tipo:arquivo</b> — filtra por tipo MIME</li><li><b>tag:trabalho</b> — busca tags atribuídas ao arquivo</li><li><b>conversa:@canal</b> ou <b>conversa:Nome do Grupo</b> — filtra pela conversa de origem</li><li><b>antes:2026-01-15</b> / <b>depois:2026-06-01</b> — intervalo de data (formato YYYY-MM-DD)</li><li><b>maior:10MB</b> / <b>menor:500KB</b> — tamanho do arquivo</li><li><b>favorito:sim</b> / <b>favorito:nao</b> — itens favoritados</li></ul><p>Combine vários operadores: <code>tipo:video tag:curso maior:50MB antes:2026-06-01</code>.</p><p><b>Dica:</b> digite parte do nome sem operador para busca por correspondência parcial.</p>',
+  },
   clone: {
     titulo: 'Como funciona a clonagem',
     html: '<p>Copia mensagens e mídias de uma origem (conversa, grupo, canal ou a conta inteira) para um destino.</p><p>No modo demonstração o progresso é simulado. Com o adapter MTProto real, a mesma tarefa baixa o histórico da origem e reenvia no destino — por isso contas grandes demoram e a clonagem pede confirmação antes de começar.</p>',

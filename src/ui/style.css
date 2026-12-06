@@ -114,6 +114,9 @@ label { display: flex; flex-direction: column; gap: 6px; color: var(--suave); fo
 .linha label { flex: 1 1 140px; }
 .linha .largo { flex: 3 1 260px; }
 .linha > input { flex: 1 1 240px; }
+.campoBusca { position: relative; flex: 1 1 240px; display: flex; align-items: center; }
+.campoBusca input { flex: 1; padding-right: 36px; }
+.campoBusca .ajudaBtn { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); z-index: 1; }
 
 input, select, textarea {
   background: var(--fundo); color: var(--texto);
