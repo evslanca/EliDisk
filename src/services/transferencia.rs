@@ -27,6 +27,8 @@ pub const LIMITE_ARQUIVO_GRANDE: u64 = 10 * 1024 * 1024;
 pub const MAX_UPLOADS: usize = 2;
 /// Máximo de downloads simultâneos.
 pub const MAX_DOWNLOADS: usize = 2;
+/// Retém os últimos jobs concluídos em cada adapter Telegram.
+pub const MAX_HISTORICO: usize = 100;
 /// Limpeza de parciais/diários órfãos (> 7 dias sem progresso).
 pub const ORFAO_MAX_IDADE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
@@ -101,6 +103,7 @@ impl ProgressoTransferencia {
         }
     }
 
+    #[cfg(test)]
     pub fn porcentagem(&self) -> f64 {
         if self.total == 0 {
             if self.status == "concluida" {
@@ -199,11 +202,14 @@ pub fn id_arquivo_aleatorio() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos() as u64)
         .unwrap_or(0);
-    let misturado = nanos
-        ^ (std::process::id() as u64).rotate_left(17)
-        ^ (agora_ms().rotate_left(31));
+    let misturado =
+        nanos ^ (std::process::id() as u64).rotate_left(17) ^ (agora_ms().rotate_left(31));
     let v = (misturado & 0x7fff_ffff_ffff_ffff) as i64;
-    if v == 0 { 1 } else { v }
+    if v == 0 {
+        1
+    } else {
+        v
+    }
 }
 
 /// Caminho do arquivo parcial de download.
@@ -213,20 +219,55 @@ pub fn caminho_parcial(destino: &str) -> PathBuf {
 
 /// Conta quantos jobs estão rodando por direção.
 pub fn contar_rodando(lista: &Arc<Mutex<Vec<ProgressoTransferencia>>>, direcao: &str) -> usize {
-    lista.lock().map(|l| l.iter().filter(|p| p.status == "rodando" && p.direcao == direcao).count()).unwrap_or(0)
+    lista
+        .lock()
+        .map(|l| {
+            l.iter()
+                .filter(|p| p.status == "rodando" && p.direcao == direcao)
+                .count()
+        })
+        .unwrap_or(0)
 }
 
 /// Verifica se pode iniciar nova transferência (respeita teto de concorrência).
 pub fn pode_iniciar(lista: &Arc<Mutex<Vec<ProgressoTransferencia>>>, direcao: &str) -> bool {
     let rodando = contar_rodando(lista, direcao);
-    let limite = if direcao == "enviar" { MAX_UPLOADS } else { MAX_DOWNLOADS };
+    let limite = if direcao == "enviar" {
+        MAX_UPLOADS
+    } else {
+        MAX_DOWNLOADS
+    };
     rodando < limite
+}
+
+/// Descarta o histórico concluído mais antigo sem remover jobs em andamento.
+pub fn limitar_historico(lista: &Arc<Mutex<Vec<ProgressoTransferencia>>>) {
+    let Ok(mut itens) = lista.lock() else {
+        return;
+    };
+    let concluídas = itens.iter().filter(|p| !rodando(p)).count();
+    let remover = concluídas.saturating_sub(MAX_HISTORICO);
+    if remover == 0 {
+        return;
+    }
+
+    let mut vistas = 0;
+    itens.retain(|p| {
+        if rodando(p) {
+            true
+        } else {
+            vistas += 1;
+            vistas > remover
+        }
+    });
 }
 
 /// Varre a pasta de transferências e remove `.part` e diários parados há > 7 dias.
 pub fn limpar_orfaos(pasta_dados: &str) {
     let pasta = pasta_transferencias(pasta_dados);
-    if !pasta.is_dir() { return; }
+    if !pasta.is_dir() {
+        return;
+    }
     let agora = agora_ms();
     if let Ok(entries) = std::fs::read_dir(&pasta) {
         for e in entries.flatten() {
@@ -235,7 +276,10 @@ pub fn limpar_orfaos(pasta_dados: &str) {
                 if ext == "part" || ext == "json" {
                     if let Ok(meta) = e.metadata() {
                         if let Ok(modif) = meta.modified() {
-                            let modif_ms = modif.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+                            let modif_ms = modif
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .unwrap_or_default()
+                                .as_millis() as u64;
                             if let Some(idade) = agora.checked_sub(modif_ms) {
                                 if idade > ORFAO_MAX_IDADE_MS {
                                     let _ = std::fs::remove_file(&path);
@@ -284,7 +328,12 @@ mod testes {
             .join(crate::domain::novo_id("eld-teste"));
         std::fs::create_dir_all(&dir).unwrap();
         let caminho = dir.join("diario.json");
-        let d = DiarioEnvio { file_id: 7, total_parts: 2, tamanho: 1024, partes: vec![0] };
+        let d = DiarioEnvio {
+            file_id: 7,
+            total_parts: 2,
+            tamanho: 1024,
+            partes: vec![0],
+        };
         d.salvar(&caminho);
         let lido = DiarioEnvio::carregar(&caminho).unwrap();
         assert_eq!(lido.file_id, 7);

@@ -42,7 +42,11 @@ impl Registro {
             item.mensagem
         );
         self.rotacionar();
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&self.arquivo) {
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.arquivo)
+        {
             let _ = writeln!(f, "{linha}");
         }
         self.itens.push(item);
@@ -54,15 +58,6 @@ impl Registro {
 
     pub fn info(&mut self, area: &str, msg: impl Into<String>) {
         self.add("info", area, msg);
-    }
-    pub fn ok(&mut self, area: &str, msg: impl Into<String>) {
-        self.add("ok", area, msg);
-    }
-    pub fn aviso(&mut self, area: &str, msg: impl Into<String>) {
-        self.add("aviso", area, msg);
-    }
-    pub fn erro(&mut self, area: &str, msg: impl Into<String>) {
-        self.add("erro", area, msg);
     }
 
     /// Linhas no formato antigo (para a tela Registro e compatibilidade).
@@ -81,7 +76,10 @@ impl Registro {
                 format!(
                     "[{}] {}",
                     chrono::DateTime::from_timestamp_millis(i.quando_ms as i64)
-                        .map(|d| d.with_timezone(&chrono::Local).format("%H:%M:%S").to_string())
+                        .map(|d| d
+                            .with_timezone(&chrono::Local)
+                            .format("%H:%M:%S")
+                            .to_string())
                         .unwrap_or_default(),
                     i.mensagem
                 )

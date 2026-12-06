@@ -4,16 +4,19 @@
 (() => {
   'use strict';
   const pendentes = new Map();
+  const MAX_IPC_PENDENTES = 256;
+  const TEMPO_LIMITE_IPC_MS = 120_000;
   const ouvintesEstado = [];
   const ouvintesErro = [];
   let proximoId = 1;
 
   window.__ipcResolve = (id, json) => {
-    const resolver = pendentes.get(id);
-    if (!resolver) return;
+    const chamada = pendentes.get(id);
+    if (!chamada) return;
     pendentes.delete(id);
-    try { resolver(JSON.parse(json)); }
-    catch (e) { resolver({ ok: false, error: 'Resposta inválida do aplicativo: ' + e }); }
+    clearTimeout(chamada.timeout);
+    try { chamada.resolver(JSON.parse(json)); }
+    catch (e) { chamada.resolver({ ok: false, error: 'Resposta inválida do aplicativo: ' + e }); }
   };
 
   window.__pushEstado = (json) => {
@@ -27,9 +30,27 @@
   };
 
   const chamar = (cmd) => (...args) => new Promise((resolve) => {
+    if (pendentes.size >= MAX_IPC_PENDENTES) {
+      resolve({ ok: false, error: 'O aplicativo está ocupado. Aguarde uma operação terminar.' });
+      return;
+    }
     const id = proximoId++;
-    pendentes.set(id, resolve);
-    window.ipc.postMessage(JSON.stringify({ id, cmd, args }));
+    const timeout = window.setTimeout(() => {
+      const chamada = pendentes.get(id);
+      if (!chamada) return;
+      pendentes.delete(id);
+      chamada.resolver({ ok: false, error: 'O aplicativo não respondeu a tempo. Tente novamente.' });
+    }, TEMPO_LIMITE_IPC_MS);
+    pendentes.set(id, { resolver: resolve, timeout });
+    try {
+      window.ipc.postMessage(JSON.stringify({ id, cmd, args }));
+    } catch (e) {
+      const chamada = pendentes.get(id);
+      if (!chamada) return;
+      pendentes.delete(id);
+      clearTimeout(chamada.timeout);
+      resolve({ ok: false, error: 'Não foi possível enviar o comando ao aplicativo.' });
+    }
   });
 
   window.api = {
@@ -71,6 +92,11 @@
     contaRemover: chamar('contaRemover'),
     contaRenomear: chamar('contaRenomear'),
     contaDefinirApi: chamar('contaDefinirApi'),
+    contaArquivos: chamar('contaArquivos'),
+    contaTransferir: chamar('contaTransferir'),
+    contaTransferirCancelar: chamar('contaTransferirCancelar'),
+    contaTransferirRetomar: chamar('contaTransferirRetomar'),
+    contaTransferirLimpar: chamar('contaTransferirLimpar'),
 
     // bots
     botsListar: chamar('botsListar'),
@@ -89,11 +115,14 @@
     driveRemotos: chamar('driveRemotos'),
     driveListar: chamar('driveListar'),
     driveCopiar: chamar('driveCopiar'),
+    driveTransferir: chamar('driveTransferir'),
     driveConfigurar: chamar('driveConfigurar'),
     driveDefinirRemote: chamar('driveDefinirRemote'),
 
     // arquivos
     arquivosListar: chamar('arquivosListar'),
+    desfazerEstado: chamar('desfazerEstado'),
+    desfazerAcao: chamar('desfazerAcao'),
     arquivosBuscar: chamar('arquivosBuscar'),
     arquivoRenomear: chamar('arquivoRenomear'),
     arquivoExcluir: chamar('arquivoExcluir'),
@@ -105,6 +134,9 @@
     arquivoCopiarDireto: chamar('arquivoCopiarDireto'),
     colar: chamar('colar'),
     arquivoAbrir: chamar('arquivoAbrir'),
+    arquivoMediaUrl: chamar('arquivoMediaUrl'),
+    arquivoMediaRevogar: chamar('arquivoMediaRevogar'),
+    arquivoPrevia: chamar('arquivoPrevia'),
     arquivoExportar: chamar('arquivoExportar'),
     importarArquivo: chamar('importarArquivo'),
     importarArquivos: chamar('importarArquivos'),

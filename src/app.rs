@@ -2,6 +2,7 @@
 //! extras (multi-conta, clonagem, bots, Google Drive, arquivos, categorias,
 //! busca inteligente, registro inteligente, diagnóstico e MCP).
 
+use std::io::Read;
 use std::path::Path;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -11,7 +12,9 @@ use serde_json::{json, Value};
 
 use crate::domain::config::ConversaSync;
 use crate::domain::models::{Arquivo, BotConfig, ContaTelegram};
-use crate::domain::{agora_ms, caminho_pai, normalizar_caminho_virtual, pasta_dados_padrao, Config};
+use crate::domain::{
+    agora_ms, caminho_pai, normalizar_caminho_virtual, pasta_dados_padrao, Config,
+};
 use crate::infra::store::IndexStore;
 use crate::services::clone::CloneJob;
 use crate::services::mount::{
@@ -20,12 +23,15 @@ use crate::services::mount::{
 use crate::services::registro::Registro;
 use crate::services::telegram::{EstadoLogin, TelegramMock, TelegramService};
 use crate::services::telegram_grammers::TelegramGrammers;
-use std::collections::HashMap;
 use crate::services::transferencia::{caminho_diario, limpar_orfaos, rodando, PedidoTransferencia};
 use crate::services::webdav::{WebDavServer, WebDavState};
 use crate::services::{bots, diagnostico, drive, sync, winfsp};
+use std::collections::HashMap;
 
 const TG_URL: &str = "https://telegram.org";
+const MAX_TRANSFERENCIAS_CONTA_HISTORICO: usize = 100;
+const MAX_IMPORTAR_BYTES: usize = 25 * 1024 * 1024;
+const MAX_IMPORTAR_BASE64_BYTES: usize = ((MAX_IMPORTAR_BYTES + 2) / 3) * 4;
 
 #[derive(Clone)]
 struct Atividade {
@@ -63,6 +69,62 @@ struct JobConta {
     criado_ms: u64,
 }
 
+#[derive(Clone)]
+enum AcaoDesfazer {
+    RestaurarMovimento {
+        atual: String,
+        origem: String,
+        descricao: String,
+    },
+    RestaurarLixeira {
+        caminho: String,
+        pastas: Vec<String>,
+        descricao: String,
+    },
+    RecolocarNaLixeira {
+        caminho: String,
+        descricao: String,
+    },
+    RemoverPastasVazias {
+        caminhos: Vec<String>,
+        descricao: String,
+    },
+}
+
+impl AcaoDesfazer {
+    fn descricao(&self) -> &str {
+        match self {
+            Self::RestaurarMovimento { descricao, .. }
+            | Self::RestaurarLixeira { descricao, .. }
+            | Self::RecolocarNaLixeira { descricao, .. }
+            | Self::RemoverPastasVazias { descricao, .. } => descricao,
+        }
+    }
+}
+
+fn pastas_abaixo(store: &IndexStore, caminho: &str) -> Vec<String> {
+    let c = normalizar_caminho_virtual(caminho);
+    let prefixo = format!("{c}/");
+    store
+        .pastas
+        .iter()
+        .filter(|p| p.caminho == c || p.caminho.starts_with(&prefixo))
+        .map(|p| p.caminho.clone())
+        .collect()
+}
+
+fn pastas_ausentes(store: &IndexStore, caminho: &str) -> Vec<String> {
+    let mut resultado = Vec::new();
+    let mut atual = normalizar_caminho_virtual(caminho);
+    while atual != "/" {
+        if !store.existe_pasta(&atual) {
+            resultado.push(atual.clone());
+        }
+        atual = caminho_pai(&atual);
+    }
+    resultado
+}
+
 pub struct Backend {
     pub config: Config,
     pub store: Arc<Mutex<IndexStore>>,
@@ -86,6 +148,10 @@ pub struct Backend {
     sync_inicial_ms: u64,
     /// Busca de mudanças a cada 60s.
     ultima_busca_ms: u64,
+    /// Última varredura de parciais e diários antigos.
+    limpeza_orfaos_ms: u64,
+    /// Última reconciliação dos IDs de jobs já aplicados.
+    ultima_poda_transferencias_ms: u64,
     /// Verificação das pastas/canais a cada 2min.
     ultima_pastas_ms: u64,
     /// Backup do índice 30s depois de uma sincronização.
@@ -101,6 +167,7 @@ pub struct Backend {
     winfsp_ms: u64,
     rclone_ok: bool,
     clipboard: Vec<String>,
+    historico_desfazer: Vec<AcaoDesfazer>,
     /// Última escolha do seletor de arquivos (para retentar após resolver conflito sem reabrir o diálogo).
     ultimo_import_lote: Vec<std::path::PathBuf>,
     atividade: Vec<Atividade>,
@@ -126,29 +193,41 @@ impl Backend {
             ),
         );
         if reconectando {
-            registro.info("telegram", "Sessão salva encontrada: reconectando automaticamente...");
+            registro.info(
+                "telegram",
+                "Sessão salva encontrada: reconectando automaticamente...",
+            );
         }
         let mut telegram: HashMap<String, Box<dyn TelegramService>> = HashMap::new();
         // Cria um serviço para cada conta que tenha credenciais; mock para as demais
         for conta in &config.contas {
-            let service: Box<dyn TelegramService> = if !conta.api_id.trim().is_empty() && !conta.api_hash.trim().is_empty() {
-                match conta.api_id.trim().parse::<i32>() {
-                    Ok(api_id) => {
-                        let session_dir = std::path::Path::new(&config.pasta_dados).join("sessions");
-                        let _ = std::fs::create_dir_all(&session_dir);
-                        let session_path = session_dir.join(format!("{}.session", conta.id));
-                        Box::new(TelegramGrammers::novo(api_id, conta.api_hash.clone(), session_path))
+            let service: Box<dyn TelegramService> =
+                if !conta.api_id.trim().is_empty() && !conta.api_hash.trim().is_empty() {
+                    match conta.api_id.trim().parse::<i32>() {
+                        Ok(api_id) => {
+                            let session_dir =
+                                std::path::Path::new(&config.pasta_dados).join("sessions");
+                            let _ = std::fs::create_dir_all(&session_dir);
+                            let session_path = session_dir.join(format!("{}.session", conta.id));
+                            Box::new(TelegramGrammers::novo(
+                                api_id,
+                                conta.api_hash.clone(),
+                                session_path,
+                            ))
+                        }
+                        Err(_) => Box::new(TelegramMock::default()),
                     }
-                    Err(_) => Box::new(TelegramMock::default()),
-                }
-            } else {
-                Box::new(TelegramMock::default())
-            };
+                } else {
+                    Box::new(TelegramMock::default())
+                };
             telegram.insert(conta.id.clone(), service);
         }
         // Garante que a conta ativa tenha um serviço (mock se não existir)
         if !telegram.contains_key(&config.conta_ativa) {
-            telegram.insert(config.conta_ativa.clone(), Box::new(TelegramMock::default()));
+            telegram.insert(
+                config.conta_ativa.clone(),
+                Box::new(TelegramMock::default()),
+            );
         }
 
         let mut b = Self {
@@ -169,6 +248,8 @@ impl Backend {
             ultima_sync_auto_ms: 0,
             sync_inicial_ms: 0,
             ultima_busca_ms: 0,
+            limpeza_orfaos_ms: 0,
+            ultima_poda_transferencias_ms: 0,
             ultima_pastas_ms: 0,
             backup_em_ms: 0,
             previas_bytes: 0,
@@ -182,6 +263,7 @@ impl Backend {
             winfsp_ms: agora_ms(),
             rclone_ok: rclone_disponivel(""),
             clipboard: Vec::new(),
+            historico_desfazer: Vec::new(),
             ultimo_import_lote: Vec::new(),
             atividade: Vec::new(),
             transferencias_aplicadas: std::collections::HashSet::new(),
@@ -204,13 +286,81 @@ impl Backend {
         let conta_ativa_id = b.config.conta_ativa.clone();
         if let Some(ativa) = b.config.contas.iter().find(|c| c.id == conta_ativa_id) {
             if ativa.sessao_salva {
-                b.telegram.get_mut(&conta_ativa_id).map(|s| s.restaurar_sessao(&ativa.telefone));
+                b.telegram
+                    .get_mut(&conta_ativa_id)
+                    .map(|s| s.restaurar_sessao(&ativa.telefone));
             }
         }
         b
     }
 
     // ---------- utilidades ----------
+
+    fn guardar_desfazer(&mut self, acao: AcaoDesfazer) {
+        const LIMITE: usize = 32;
+        if self.historico_desfazer.len() == LIMITE {
+            self.historico_desfazer.remove(0);
+        }
+        self.historico_desfazer.push(acao);
+    }
+
+    fn desfazer_estado(&self) -> Value {
+        json!({
+            "disponivel": !self.historico_desfazer.is_empty(),
+            "descricao": self.historico_desfazer.last().map(AcaoDesfazer::descricao),
+        })
+    }
+
+    fn desfazer_ultima(&mut self) -> Result<Value, String> {
+        let Some(acao) = self.historico_desfazer.pop() else {
+            return Ok(json!({ "ok": false, "descricao": "Nada para desfazer." }));
+        };
+        let descricao = acao.descricao().to_string();
+        let resultado = {
+            let mut store = self.store.lock().unwrap();
+            let aplicado = match &acao {
+                AcaoDesfazer::RestaurarMovimento { atual, origem, .. } => store
+                    .mover_para(atual, origem, &self.config.pasta_dados, false)
+                    .map(|_| true),
+                AcaoDesfazer::RestaurarLixeira {
+                    caminho, pastas, ..
+                } => {
+                    let arquivos = store.restaurar(caminho);
+                    let mut alguma_pasta = false;
+                    for pasta in pastas {
+                        if !store.existe_pasta(pasta) {
+                            alguma_pasta |= store.criar_pasta(pasta);
+                        } else {
+                            alguma_pasta = true;
+                        }
+                    }
+                    Ok(arquivos || alguma_pasta)
+                }
+                AcaoDesfazer::RecolocarNaLixeira { caminho, .. } => {
+                    Ok(store.pasta_para_lixeira(caminho))
+                }
+                AcaoDesfazer::RemoverPastasVazias { caminhos, .. } => {
+                    Ok(store.remover_pastas_vazias(caminhos))
+                }
+            };
+            match aplicado {
+                Ok(true) => {
+                    store.salvar(&self.config.pasta_dados);
+                    Ok(())
+                }
+                Ok(false) => {
+                    Err("A ação não pode ser desfeita porque o caminho mudou.".to_string())
+                }
+                Err(e) => Err(e),
+            }
+        };
+        if let Err(e) = resultado {
+            self.historico_desfazer.push(acao);
+            return Err(e);
+        }
+        self.log("ok", "app", format!("Desfeito: {descricao}"));
+        Ok(json!({ "ok": true, "descricao": descricao }))
+    }
 
     pub fn log(&mut self, nivel: &str, area: &str, msg: impl Into<String>) {
         self.registro.add(nivel, area, msg);
@@ -233,7 +383,10 @@ impl Backend {
     }
 
     fn conta_ativa(&self) -> Option<&ContaTelegram> {
-        self.config.contas.iter().find(|c| c.id == self.config.conta_ativa)
+        self.config
+            .contas
+            .iter()
+            .find(|c| c.id == self.config.conta_ativa)
     }
 
     /// Retorna o serviço Telegram da conta ativa (mutable).
@@ -247,13 +400,20 @@ impl Backend {
 
     /// Retorna o serviço Telegram da conta ativa (imutável).
     fn telegram_ativo_ref(&self) -> Option<&dyn TelegramService> {
-        self.telegram.get(&self.config.conta_ativa).map(|b| b.as_ref())
+        self.telegram
+            .get(&self.config.conta_ativa)
+            .map(|b| b.as_ref())
     }
 
     fn atualizar_conta_ativa(&mut self) {
         let telefone = self.config.telefone.clone();
         let salva = self.config.sessao_salva;
-        if let Some(c) = self.config.contas.iter_mut().find(|c| c.id == self.config.conta_ativa) {
+        if let Some(c) = self
+            .config
+            .contas
+            .iter_mut()
+            .find(|c| c.id == self.config.conta_ativa)
+        {
             c.telefone = telefone;
             c.sessao_salva = salva;
             c.ultimo_uso_ms = agora_ms();
@@ -266,7 +426,9 @@ impl Backend {
     }
 
     fn conectado(&self) -> bool {
-        self.telegram_ativo_ref().map(|t| t.estado().conectado()).unwrap_or(false)
+        self.telegram_ativo_ref()
+            .map(|t| t.estado().conectado())
+            .unwrap_or(false)
     }
 
     fn status(&self) -> &'static str {
@@ -324,6 +486,12 @@ impl Backend {
         let store = self.store.lock().unwrap();
         let arquivos: Vec<_> = store.arquivos.iter().filter(|a| !a.lixeira).collect();
         let bytes: u64 = arquivos.iter().map(|a| a.tamanho).sum();
+        let mut arquivos_por_pasta: HashMap<&str, usize> = HashMap::new();
+        for arquivo in &arquivos {
+            if let Some(pasta) = arquivo.caminho.strip_prefix('/').and_then(|c| c.split('/').next()) {
+                *arquivos_por_pasta.entry(pasta).or_default() += 1;
+            }
+        }
         let mounted = if self.montador.montado() {
             json!({
                 "letter": self.montador.letra,
@@ -338,13 +506,8 @@ impl Backend {
             .iter()
             .filter(|p| p.caminho.matches('/').count() == 1)
             .map(|p| {
-                let prefixo = format!("{}/", p.caminho);
-                let qtd = store
-                    .arquivos
-                    .iter()
-                    .filter(|a| !a.lixeira && a.caminho.starts_with(&prefixo))
-                    .count();
                 let nome = p.caminho.trim_start_matches('/');
+                let qtd = arquivos_por_pasta.get(nome).copied().unwrap_or(0);
                 json!({
                     "path": &p.caminho,
                     "title": nome,
@@ -477,6 +640,7 @@ impl Backend {
                 "dirs": store.pastas.len(),
                 "bytes": bytes,
             },
+            "desfazer": self.desfazer_estado(),
             "winfsp": self.winfsp_ok,
             "channel": { "title": "EliDisk" },
             "miniaturas": miniaturas,
@@ -506,7 +670,6 @@ impl Backend {
             },
             "webdav": {
                 "porta": self.dav.as_ref().map(|d| d.porta).unwrap_or(0),
-                "token": self.config.token_webdav.clone(),
             },
             "categorias": &self.config.categorias,
             "clipboard": self.clipboard.len(),
@@ -555,12 +718,15 @@ impl Backend {
         }
 
         // QR: sonda a cada ~2,5s (mock conecta sozinho; real aguarda o scan).
-        let precisa_confirmar_qr = self.telegram_ativo_ref().map(|t| {
-            t.estado() == &EstadoLogin::AguardandoQr
-                && self.qr_iniciado_ms > 0
-                && agora.saturating_sub(self.qr_iniciado_ms) > 2_500
-        }).unwrap_or(false);
-        
+        let precisa_confirmar_qr = self
+            .telegram_ativo_ref()
+            .map(|t| {
+                t.estado() == &EstadoLogin::AguardandoQr
+                    && self.qr_iniciado_ms > 0
+                    && agora.saturating_sub(self.qr_iniciado_ms) > 2_500
+            })
+            .unwrap_or(false);
+
         if precisa_confirmar_qr {
             let is_real = self.telegram_ativo_ref().map(|t| t.real()).unwrap_or(false);
             match self.telegram_ativo().confirmar_qr() {
@@ -574,7 +740,10 @@ impl Backend {
                     }
                     self.ao_entrar();
                 }
-                Err(_) if self.telegram_ativo_ref().map(|t| t.estado()) != Some(&EstadoLogin::AguardandoQr) => {
+                Err(_)
+                    if self.telegram_ativo_ref().map(|t| t.estado())
+                        != Some(&EstadoLogin::AguardandoQr) =>
+                {
                     // Expirou/cancelado no adapter: limpa para gerar outro.
                     self.qr_iniciado_ms = 0;
                     self.qr_data_url = None;
@@ -623,7 +792,7 @@ impl Backend {
                     let mut mudancas = 0usize;
                     if let Ok(store) = self.store.lock() {
                         for pasta in &pastas {
-                            mudancas += sync::buscar_mudancas(pasta, &store).len();
+                            mudancas += sync::buscar_mudancas(pasta, &store);
                         }
                     }
                     if mudancas > 0 {
@@ -666,12 +835,19 @@ impl Backend {
                 }
                 let backup = Path::new(&self.config.pasta_dados).join("backup");
                 let _ = std::fs::create_dir_all(&backup);
-                let nome = format!("index-{}.json", chrono::Local::now().format("%Y%m%d-%H%M%S"));
+                let nome = format!(
+                    "index-{}.json",
+                    chrono::Local::now().format("%Y%m%d-%H%M%S")
+                );
                 let _ = std::fs::copy(
                     IndexStore::caminho_indice(&self.config.pasta_dados),
                     backup.join(nome),
                 );
-                self.log("ok", "sync", "Backup automático do índice salvo (30s após mudanças).");
+                self.log(
+                    "ok",
+                    "sync",
+                    "Backup automático do índice salvo (30s após mudanças).",
+                );
             }
 
             // Sincronização automática (15 min).
@@ -729,7 +905,11 @@ impl Backend {
 
         // Miniaturas (simulação visual do progresso).
         if self.montador.montado() && self.config.miniaturas_auto {
-            let total = self.store.lock().map(|s| s.arquivos.iter().filter(|a| !a.lixeira).count()).unwrap_or(0) as u64;
+            let total = self
+                .store
+                .lock()
+                .map(|s| s.arquivos.iter().filter(|a| !a.lixeira).count())
+                .unwrap_or(0) as u64;
             if self.miniaturas_feitos < total {
                 self.miniaturas_feitos = (self.miniaturas_feitos + 3).min(total);
             }
@@ -740,12 +920,28 @@ impl Backend {
         self.atividade.retain(|a| a.expira_ms > agora);
         self.sincronizar_transferencias();
         self.processar_transferencias_contas();
-        limpar_orfaos(&self.config.pasta_dados);
+        if agora.saturating_sub(self.limpeza_orfaos_ms) >= 60 * 60 * 1000 {
+            limpar_orfaos(&self.config.pasta_dados);
+            self.limpeza_orfaos_ms = agora;
+        }
+        if agora.saturating_sub(self.ultima_poda_transferencias_ms) >= 60_000 {
+            let ids_presentes: std::collections::HashSet<String> = self
+                .telegram
+                .values()
+                .flat_map(|servico| servico.transferencias().into_iter().map(|p| p.id))
+                .collect();
+            self.transferencias_aplicadas
+                .retain(|id| ids_presentes.contains(id));
+            self.ultima_poda_transferencias_ms = agora;
+        }
     }
 
     /// Reflete no índice e no registro o resultado dos jobs de transferência.
     fn sincronizar_transferencias(&mut self) {
-        let atuais = self.telegram_ativo_ref().map(|t| t.transferencias()).unwrap_or_default();
+        let atuais = self
+            .telegram_ativo_ref()
+            .map(|t| t.transferencias())
+            .unwrap_or_default();
         for t in &atuais {
             if t.status == "rodando" {
                 continue;
@@ -777,7 +973,11 @@ impl Backend {
                     );
                 }
                 "concluida" => {
-                    self.log("ok", "telegram", format!("Baixado do Telegram: \"{}\".", t.nome));
+                    self.log(
+                        "ok",
+                        "telegram",
+                        format!("Baixado do Telegram: \"{}\".", t.nome),
+                    );
                 }
                 "erro" => {
                     self.log(
@@ -795,9 +995,6 @@ impl Backend {
                 }
                 _ => {}
             }
-        }
-        if self.transferencias_aplicadas.len() > 400 {
-            self.transferencias_aplicadas.clear();
         }
     }
 
@@ -841,7 +1038,9 @@ impl Backend {
         let origem_ok = self.garantir_conta_conectada(origem_id);
         let destino_ok = self.garantir_conta_conectada(destino_id);
         if !origem_ok {
-            return Err(format!("A conta de origem ({origem_nome}) não está conectada."));
+            return Err(format!(
+                "A conta de origem ({origem_nome}) não está conectada."
+            ));
         }
         if !destino_ok {
             return Err(format!(
@@ -882,7 +1081,7 @@ impl Backend {
             ))
             .to_string_lossy()
             .to_string();
-        let blob = IndexStore::pasta_storage(&self.config.pasta_dados).join(&arq.blob);
+        let blob = IndexStore::caminho_blob_por_nome(&self.config.pasta_dados, &arq.blob, &arq.id);
         let id_download = crate::domain::novo_id("trf");
         let pedido = PedidoTransferencia {
             id: id_download.clone(),
@@ -1028,7 +1227,11 @@ impl Backend {
                 Some(servico) => servico.transferir_iniciar(pedido),
                 None => Err("Serviço da conta de destino indisponível.".to_string()),
             };
-            if let Some(job) = self.transferencias_contas.iter_mut().find(|j| j.id == job_id) {
+            if let Some(job) = self
+                .transferencias_contas
+                .iter_mut()
+                .find(|j| j.id == job_id)
+            {
                 match resultado {
                     Ok(()) => {
                         job.fase = "enviando".into();
@@ -1077,17 +1280,55 @@ impl Backend {
                 );
             }
         }
+        self.podar_historico_transferencias_contas();
+    }
+
+    /// Limita o histórico das cópias entre contas e descarta seus temporários antigos.
+    fn podar_historico_transferencias_contas(&mut self) {
+        let concluidas = self
+            .transferencias_contas
+            .iter()
+            .filter(|job| !matches!(job.fase.as_str(), "baixando" | "enviando"))
+            .count();
+        let remover = concluidas.saturating_sub(MAX_TRANSFERENCIAS_CONTA_HISTORICO);
+        if remover == 0 {
+            return;
+        }
+
+        let mut removidos = std::collections::HashSet::with_capacity(remover);
+        let mut vistas = 0;
+        for job in &self.transferencias_contas {
+            if matches!(job.fase.as_str(), "baixando" | "enviando") {
+                continue;
+            }
+            vistas += 1;
+            if vistas <= remover {
+                removidos.insert(job.id.clone());
+                let _ = std::fs::remove_file(&job.temp);
+                let _ = std::fs::remove_file(format!("{}.part", job.temp));
+                let _ = std::fs::remove_file(caminho_diario(
+                    &self.config.pasta_dados,
+                    &format!("ctf-{}-{}", job.id, job.total),
+                ));
+            }
+        }
+        self.transferencias_contas
+            .retain(|job| !removidos.contains(&job.id));
     }
 
     /// Cancela a fase atual de um job entre contas.
     fn cancelar_transferencia_conta(&mut self, id: &str) {
-        let alvo = self.transferencias_contas.iter().find(|j| j.id == id).map(|j| {
-            if j.fase == "baixando" {
-                (j.origem.clone(), j.id_download.clone())
-            } else {
-                (j.destino.clone(), j.id_upload.clone())
-            }
-        });
+        let alvo = self
+            .transferencias_contas
+            .iter()
+            .find(|j| j.id == id)
+            .map(|j| {
+                if j.fase == "baixando" {
+                    (j.origem.clone(), j.id_download.clone())
+                } else {
+                    (j.destino.clone(), j.id_upload.clone())
+                }
+            });
         if let Some((conta, sub)) = alvo {
             if let Some(servico) = self.telegram.get_mut(&conta) {
                 servico.transferir_cancelar(&sub);
@@ -1095,11 +1336,14 @@ impl Backend {
         }
         if let Some(job) = self.transferencias_contas.iter_mut().find(|j| j.id == id) {
             if matches!(job.fase.as_str(), "baixando" | "enviando") {
-                job.fase = "cancelada".into();
-                job.mensagem = "Cancelada pelo usuário.".into();
+                job.mensagem = "Cancelando...".into();
             }
         }
-        self.log("info", "telegram", "Cópia entre contas cancelada.");
+        self.log(
+            "info",
+            "telegram",
+            "Cancelamento da cópia entre contas solicitado.",
+        );
     }
 
     /// Retoma um job entre contas cancelado ou com erro.
@@ -1166,7 +1410,7 @@ impl Backend {
             if arq.msg_id <= 0 {
                 return Err("Este arquivo ainda não está no Telegram (envie primeiro).".into());
             }
-            let blob = IndexStore::pasta_storage(&self.config.pasta_dados).join(&arq.blob);
+            let blob = IndexStore::caminho_blob_por_nome(&self.config.pasta_dados, &arq.blob, &arq.id);
             let pedido = PedidoTransferencia {
                 id: crate::domain::novo_id("trf"),
                 direcao: "receber".into(),
@@ -1251,11 +1495,13 @@ impl Backend {
         if !self.conectado() {
             return;
         }
-        let blob = IndexStore::pasta_storage(&self.config.pasta_dados).join(&arq.blob);
+        let blob = IndexStore::caminho_blob_por_nome(&self.config.pasta_dados, &arq.blob, &arq.id);
         if !blob.is_file() {
             return;
         }
-        let total = std::fs::metadata(&blob).map(|m| m.len()).unwrap_or(arq.tamanho);
+        let total = std::fs::metadata(&blob)
+            .map(|m| m.len())
+            .unwrap_or(arq.tamanho);
         let pedido = PedidoTransferencia {
             id: crate::domain::novo_id("trf"),
             direcao: "enviar".into(),
@@ -1277,7 +1523,11 @@ impl Backend {
             Ok(()) => self.log(
                 "info",
                 "telegram",
-                format!("Enviando \"{}\" em chunks ({})...", arq.nome, crate::domain::tamanho_humano(total)),
+                format!(
+                    "Enviando \"{}\" em chunks ({})...",
+                    arq.nome,
+                    crate::domain::tamanho_humano(total)
+                ),
             ),
             Err(e) => self.log(
                 "aviso",
@@ -1289,7 +1539,7 @@ impl Backend {
 
     /// Inicia o download de um arquivo do Telegram para um caminho local.
     fn iniciar_download_arquivo(&mut self, arq: &Arquivo, destino: &str) -> Result<(), String> {
-        let cache = IndexStore::pasta_storage(&self.config.pasta_dados).join(&arq.blob);
+        let cache = IndexStore::caminho_blob_por_nome(&self.config.pasta_dados, &arq.blob, &arq.id);
         let pedido = PedidoTransferencia {
             id: crate::domain::novo_id("trf"),
             direcao: "receber".into(),
@@ -1323,7 +1573,11 @@ impl Backend {
     }
 
     fn ao_entrar(&mut self) {
-        self.config.telefone = self.telegram_ativo_ref().map(|t| t.telefone()).unwrap_or("").to_string();
+        self.config.telefone = self
+            .telegram_ativo_ref()
+            .map(|t| t.telefone())
+            .unwrap_or("")
+            .to_string();
         self.config.sessao_salva = true;
         if self.config.contas.is_empty() {
             self.garantir_conta_legada();
@@ -1348,14 +1602,22 @@ impl Backend {
             },
         );
         if !self.config.montar_auto {
-            self.log("info", "montagem", "Montagem automática desligada nas Opções.");
+            self.log(
+                "info",
+                "montagem",
+                "Montagem automática desligada nas Opções.",
+            );
             return;
         }
         // Primeira montagem sem WinFsp: instala sozinho uma vez (como o original).
         if !self.winfsp_ok && !self.config.winfsp_perguntado {
             self.config.winfsp_perguntado = true;
             self.config.salvar();
-            self.log("info", "montagem", "Primeira montagem: instalando o WinFsp automaticamente...");
+            self.log(
+                "info",
+                "montagem",
+                "Primeira montagem: instalando o WinFsp automaticamente...",
+            );
             match winfsp::instalar() {
                 Ok(()) => {
                     self.winfsp_ok = winfsp::instalado();
@@ -1373,7 +1635,11 @@ impl Backend {
         }
         let letra = self.config.letra.clone();
         if let Err(e) = self.montar_interno(&letra) {
-            self.log("erro", "montagem", format!("Falha na montagem automática: {e}"));
+            self.log(
+                "erro",
+                "montagem",
+                format!("Falha na montagem automática: {e}"),
+            );
         }
     }
 
@@ -1387,7 +1653,13 @@ impl Backend {
         if clonando || self.sync_rodando {
             return true;
         }
-        if self.telegram_ativo_ref().map(|t| t.transferencias()).unwrap_or_default().iter().any(rodando) {
+        if self
+            .telegram_ativo_ref()
+            .map(|t| t.transferencias())
+            .unwrap_or_default()
+            .iter()
+            .any(rodando)
+        {
             return true;
         }
         let agora = agora_ms();
@@ -1418,6 +1690,7 @@ impl Backend {
         let a0 = args.first();
         match cmd {
             "estado" => Ok(self.estado_json()),
+            "desfazerAcao" => self.desfazer_ultima(),
             "logJs" => {
                 let m = a0.and_then(|v| v.as_str()).unwrap_or("");
                 if !m.is_empty() {
@@ -1428,8 +1701,10 @@ impl Backend {
 
             "enviarCodigo" => {
                 let bruto = a0.and_then(|v| v.as_str()).unwrap_or("");
-                let telefone = normalizar_telefone(bruto)
-                    .ok_or_else(|| "Número de telefone inválido. Digite com DDD, ex.: +55 00 00000-0000".to_string())?;
+                let telefone = normalizar_telefone(bruto).ok_or_else(|| {
+                    "Número de telefone inválido. Digite com DDD, ex.: +55 00 00000-0000"
+                        .to_string()
+                })?;
                 self.telegram_ativo().iniciar_codigo(&telefone)?;
                 self.config.telefone = telefone.clone();
                 self.config.salvar();
@@ -1448,8 +1723,14 @@ impl Backend {
             "entrar" => {
                 let codigo = a0.and_then(|v| v.as_str()).unwrap_or("");
                 self.telegram_ativo().confirmar_codigo(codigo)?;
-                if self.telegram_ativo_ref().map(|t| t.estado()) == Some(&EstadoLogin::AguardandoSenha) {
-                    self.log("info", "telegram", "Conta com verificação em duas etapas: aguardando senha.");
+                if self.telegram_ativo_ref().map(|t| t.estado())
+                    == Some(&EstadoLogin::AguardandoSenha)
+                {
+                    self.log(
+                        "info",
+                        "telegram",
+                        "Conta com verificação em duas etapas: aguardando senha.",
+                    );
                     return Ok(json!({ "needPassword": true }));
                 }
                 self.ao_entrar();
@@ -1493,7 +1774,11 @@ impl Backend {
                 self.sem_rede = false;
                 self.reconectando = false;
                 self.desmontar_interno();
-                self.log("aviso", "telegram", "Reconexão parada. Faça login novamente.");
+                self.log(
+                    "aviso",
+                    "telegram",
+                    "Reconexão parada. Faça login novamente.",
+                );
                 Ok(json!(true))
             }
 
@@ -1506,13 +1791,19 @@ impl Backend {
                 if !self.winfsp_ok && !self.config.winfsp_perguntado {
                     self.config.winfsp_perguntado = true;
                     self.config.salvar();
-                    self.log("info", "montagem", "Primeira montagem: instalando o WinFsp automaticamente...");
+                    self.log(
+                        "info",
+                        "montagem",
+                        "Primeira montagem: instalando o WinFsp automaticamente...",
+                    );
                     match winfsp::instalar() {
                         Ok(()) => {
                             self.winfsp_ok = true;
                             self.log("ok", "montagem", "WinFsp instalado na primeira montagem.");
                         }
-                        Err(e) => self.log("aviso", "montagem", format!("WinFsp não instalado: {e}")),
+                        Err(e) => {
+                            self.log("aviso", "montagem", format!("WinFsp não instalado: {e}"))
+                        }
                     }
                 }
                 self.montar_interno(&letra)?;
@@ -1529,11 +1820,19 @@ impl Backend {
                     self.log("info", "montagem", "WinFsp já está instalado.");
                     return Ok(json!(true));
                 }
-                self.log("info", "montagem", "Instalando o WinFsp... confirme a permissão do Windows.");
+                self.log(
+                    "info",
+                    "montagem",
+                    "Instalando o WinFsp... confirme a permissão do Windows.",
+                );
                 winfsp::instalar()?;
                 self.winfsp_ok = winfsp::instalado();
                 self.winfsp_ms = agora_ms();
-                self.log("ok", "montagem", "WinFsp instalado: unidade sem limite de 50 MB.");
+                self.log(
+                    "ok",
+                    "montagem",
+                    "WinFsp instalado: unidade sem limite de 50 MB.",
+                );
                 // Estava no modo nativo? Remonta no modo completo.
                 if self.montador.modo == ModoMontagem::Nativo {
                     let letra = self.montador.letra.clone();
@@ -1563,12 +1862,20 @@ impl Backend {
                     store.salvar(&self.config.pasta_dados);
                     let backup = Path::new(&self.config.pasta_dados).join("backup");
                     let _ = std::fs::create_dir_all(&backup);
-                    let nome = format!("index-{}.json", chrono::Local::now().format("%Y%m%d-%H%M%S"));
+                    let nome = format!(
+                        "index-{}.json",
+                        chrono::Local::now().format("%Y%m%d-%H%M%S")
+                    );
                     let arq = backup.join(nome);
-                    let _ = std::fs::copy(IndexStore::caminho_indice(&self.config.pasta_dados), &arq);
+                    let _ =
+                        std::fs::copy(IndexStore::caminho_indice(&self.config.pasta_dados), &arq);
                     arq.display().to_string()
                 };
-                self.log("ok", "sync", format!("Índice salvo no Telegram (backup local: {destino})."));
+                self.log(
+                    "ok",
+                    "sync",
+                    format!("Índice salvo no Telegram (backup local: {destino})."),
+                );
                 Ok(json!(true))
             }
 
@@ -1584,7 +1891,10 @@ impl Backend {
                                 c.get("key").and_then(|v| v.as_str()),
                                 c.get("on").and_then(|v| v.as_bool()),
                             ) {
-                                novas.push(ConversaSync { key: k.to_string(), on });
+                                novas.push(ConversaSync {
+                                    key: k.to_string(),
+                                    on,
+                                });
                             }
                         }
                         self.config.conversas_sync = novas;
@@ -1595,7 +1905,11 @@ impl Backend {
                     self.log(
                         "info",
                         "sync",
-                        if auto { "Sincronização automática ligada (15 min)." } else { "Sincronização automática desligada." },
+                        if auto {
+                            "Sincronização automática ligada (15 min)."
+                        } else {
+                            "Sincronização automática desligada."
+                        },
                     );
                 }
                 self.config.salvar();
@@ -1609,7 +1923,11 @@ impl Backend {
             }
 
             "buscarMudancas" => {
-                self.log("info", "sync", "Busca de mudanças: nada novo (modo demonstração).");
+                self.log(
+                    "info",
+                    "sync",
+                    "Busca de mudanças: nada novo (modo demonstração).",
+                );
                 Ok(json!(false))
             }
 
@@ -1627,11 +1945,20 @@ impl Backend {
                 self.qr_iniciado_ms = 0;
                 self.reconectando = false;
                 self.config.sessao_salva = false;
-                if let Some(c) = self.config.contas.iter_mut().find(|c| c.id == self.config.conta_ativa) {
+                if let Some(c) = self
+                    .config
+                    .contas
+                    .iter_mut()
+                    .find(|c| c.id == self.config.conta_ativa)
+                {
                     c.sessao_salva = false;
                 }
                 self.config.salvar();
-                self.log("aviso", "telegram", "Sessão encerrada. Os arquivos continuam no Telegram.");
+                self.log(
+                    "aviso",
+                    "telegram",
+                    "Sessão encerrada. Os arquivos continuam no Telegram.",
+                );
                 Ok(json!(true))
             }
 
@@ -1645,7 +1972,7 @@ impl Backend {
 
             "abrirUrl" => {
                 let url = a0.and_then(|v| v.as_str()).unwrap_or("");
-                if !(url.starts_with("https://") || url.starts_with("http://")) {
+                if !url_http_valida(url) {
                     return Err("Link inválido.".into());
                 }
                 abrir_url(url);
@@ -1735,7 +2062,9 @@ impl Backend {
             "botSalvar" => self.bot_salvar(a0),
             "botExcluir" => self.bot_excluir(a0.and_then(|v| v.as_str()).unwrap_or("")),
             "botTestar" => self.bot_testar(a0),
-            "botSincronizarComandos" => self.bot_sincronizar(a0.and_then(|v| v.as_str()).unwrap_or("")),
+            "botSincronizarComandos" => {
+                self.bot_sincronizar(a0.and_then(|v| v.as_str()).unwrap_or(""))
+            }
 
             // ---------- clonagem ----------
             "clonarIniciar" => self.clonar_iniciar(a0),
@@ -1759,18 +2088,43 @@ impl Backend {
             }
             "driveCopiar" => {
                 let o = a0.cloned().unwrap_or_else(|| json!({}));
-                let remote = o.get("remote").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let caminho = o.get("caminho").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let destino = o.get("destino").and_then(|v| v.as_str()).unwrap_or("/Google Drive").to_string();
+                let remote = o
+                    .get("remote")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let caminho = o
+                    .get("caminho")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let destino = o
+                    .get("destino")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("/Google Drive")
+                    .to_string();
                 if caminho.trim().is_empty() {
                     return Err("Escolha uma pasta/arquivo do Google Drive.".into());
                 }
                 let resultado = {
                     let mut store = self.store.lock().unwrap();
-                    drive::copiar_para_telegram(&self.config, &mut store, &remote, &caminho, &destino)?
+                    drive::copiar_para_telegram(
+                        &self.config,
+                        &mut store,
+                        &remote,
+                        &caminho,
+                        &destino,
+                    )?
                 };
-                let copiados = resultado.get("copiados").and_then(|v| v.as_u64()).unwrap_or(0);
-                self.log("ok", "drive", format!("Google Drive → Telegram: {copiados} arquivo(s) em {destino}."));
+                let copiados = resultado
+                    .get("copiados")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
+                self.log(
+                    "ok",
+                    "drive",
+                    format!("Google Drive → Telegram: {copiados} arquivo(s) em {destino}."),
+                );
                 self.atividade.push(Atividade {
                     tipo: "Drive".into(),
                     nome: format!("{copiados} arquivo(s) do Drive"),
@@ -1783,9 +2137,18 @@ impl Backend {
             "driveTransferir" => {
                 let o = a0.cloned().unwrap_or_else(|| json!({}));
                 let origem_remote = o.get("origemRemote").and_then(|v| v.as_str()).unwrap_or("");
-                let origem_caminho = o.get("origemCaminho").and_then(|v| v.as_str()).unwrap_or("");
-                let destino_remote = o.get("destinoRemote").and_then(|v| v.as_str()).unwrap_or("");
-                let destino_caminho = o.get("destinoCaminho").and_then(|v| v.as_str()).unwrap_or("");
+                let origem_caminho = o
+                    .get("origemCaminho")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let destino_remote = o
+                    .get("destinoRemote")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let destino_caminho = o
+                    .get("destinoCaminho")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
                 let mover = o.get("mover").and_then(|v| v.as_bool()).unwrap_or(false);
                 let resultado = drive::transferir_entre_remotes(
                     &self.config,
@@ -1795,14 +2158,24 @@ impl Backend {
                     destino_caminho,
                     mover,
                 )?;
-                let transferidos = resultado.get("transferidos").and_then(|v| v.as_u64()).unwrap_or(0);
+                let transferidos = resultado
+                    .get("transferidos")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
                 let bytes = resultado.get("bytes").and_then(|v| v.as_u64()).unwrap_or(0);
                 let acao = if mover { "Movidos" } else { "Copiados" };
-                let destino = resultado.get("destino").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let destino = resultado
+                    .get("destino")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
                 self.log(
                     "ok",
                     "drive",
-                    format!("{acao}: {transferidos} arquivo(s), {} em {destino}.", crate::domain::tamanho_humano(bytes)),
+                    format!(
+                        "{acao}: {transferidos} arquivo(s), {} em {destino}.",
+                        crate::domain::tamanho_humano(bytes)
+                    ),
                 );
                 self.atividade.push(Atividade {
                     tipo: "Drive".into(),
@@ -1815,7 +2188,11 @@ impl Backend {
             }
             "driveConfigurar" => {
                 drive::configurar(&self.config)?;
-                self.log("info", "drive", "Assistente `rclone config` aberto em uma janela.");
+                self.log(
+                    "info",
+                    "drive",
+                    "Assistente `rclone config` aberto em uma janela.",
+                );
                 Ok(json!(true))
             }
             "driveDefinirRemote" => {
@@ -1827,12 +2204,20 @@ impl Backend {
                     self.config.drive_pasta = p.trim().to_string();
                 }
                 self.config.salvar();
-                self.log("ok", "drive", format!("Google Drive configurado: {}:{}", self.config.drive_remote, self.config.drive_pasta));
+                self.log(
+                    "ok",
+                    "drive",
+                    format!(
+                        "Google Drive configurado: {}:{}",
+                        self.config.drive_remote, self.config.drive_pasta
+                    ),
+                );
                 Ok(json!(true))
             }
 
             // ---------- arquivos ----------
             "arquivosListar" => self.arquivos_listar(a0),
+            "desfazerEstado" => Ok(self.desfazer_estado()),
             "arquivosBuscar" => {
                 let busca = a0.and_then(|v| v.as_str()).unwrap_or("");
                 self.arquivos_listar(Some(&json!({ "busca": busca })))
@@ -1847,25 +2232,63 @@ impl Backend {
                     store.salvar(&self.config.pasta_dados);
                     r
                 };
+                if normalizar_caminho_virtual(caminho) != normalizar_caminho_virtual(&resultado) {
+                    self.guardar_desfazer(AcaoDesfazer::RestaurarMovimento {
+                        atual: resultado.clone(),
+                        origem: caminho.to_string(),
+                        descricao: format!(
+                            "Renomear para {}",
+                            resultado.rsplit('/').next().unwrap_or(&resultado)
+                        ),
+                    });
+                }
                 self.log("ok", "app", format!("Renomeado: {caminho} → {resultado}"));
                 Ok(json!(resultado))
             }
             "arquivoExcluir" => {
                 let caminho = a0.and_then(|v| v.as_str()).unwrap_or("");
-                let (ok, eh_pasta) = {
+                let (ok, eh_pasta, pastas) = {
                     let mut store = self.store.lock().unwrap();
-                    let eh_pasta = store.pastas.iter().any(|p| p.caminho == normalizar_caminho_virtual(caminho))
-                        || store.arquivos.iter().any(|a| a.caminho.starts_with(&format!("{}/", normalizar_caminho_virtual(caminho))));
+                    let normalizado = normalizar_caminho_virtual(caminho);
+                    let eh_pasta = store.pastas.iter().any(|p| p.caminho == normalizado)
+                        || store
+                            .arquivos
+                            .iter()
+                            .any(|a| a.caminho.starts_with(&format!("{normalizado}/")));
+                    let pastas = if eh_pasta {
+                        pastas_abaixo(&store, &normalizado)
+                    } else {
+                        Vec::new()
+                    };
                     let ok = if eh_pasta {
                         store.pasta_para_lixeira(caminho)
                     } else {
                         store.mover_para_lixeira(caminho)
                     };
                     store.salvar(&self.config.pasta_dados);
-                    (ok, eh_pasta)
+                    (ok, eh_pasta, pastas)
                 };
                 if ok {
-                    self.log("aviso", "app", format!("{} para a lixeira: {caminho}", if eh_pasta { "Pasta movida" } else { "Arquivo movido" }));
+                    self.guardar_desfazer(AcaoDesfazer::RestaurarLixeira {
+                        caminho: normalizar_caminho_virtual(caminho),
+                        pastas,
+                        descricao: format!(
+                            "Mover {} para a lixeira",
+                            caminho.rsplit('/').next().unwrap_or(caminho)
+                        ),
+                    });
+                    self.log(
+                        "aviso",
+                        "app",
+                        format!(
+                            "{} para a lixeira: {caminho}",
+                            if eh_pasta {
+                                "Pasta movida"
+                            } else {
+                                "Arquivo movido"
+                            }
+                        ),
+                    );
                 }
                 Ok(json!(ok))
             }
@@ -1878,6 +2301,13 @@ impl Backend {
                     ok
                 };
                 if ok {
+                    self.guardar_desfazer(AcaoDesfazer::RecolocarNaLixeira {
+                        caminho: normalizar_caminho_virtual(caminho),
+                        descricao: format!(
+                            "Restaurar {}",
+                            caminho.rsplit('/').next().unwrap_or(caminho)
+                        ),
+                    });
                     self.log("ok", "app", format!("Restaurado da lixeira: {caminho}"));
                 }
                 Ok(json!(ok))
@@ -1900,7 +2330,11 @@ impl Backend {
                 let tags: Vec<String> = o
                     .get("tags")
                     .and_then(|v| v.as_array())
-                    .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                            .collect()
+                    })
                     .unwrap_or_default();
                 let ok = {
                     let mut store = self.store.lock().unwrap();
@@ -1909,19 +2343,31 @@ impl Backend {
                     ok
                 };
                 if ok {
-                    self.log("ok", "app", format!("Tags de {caminho}: {}", tags.join(", ")));
+                    self.log(
+                        "ok",
+                        "app",
+                        format!("Tags de {caminho}: {}", tags.join(", ")),
+                    );
                 }
                 Ok(json!(ok))
             }
-            "transferenciasListar" => Ok(json!(self.telegram_ativo_ref().map(|t| t.transferencias()).unwrap_or_default())),
+            "transferenciasListar" => Ok(json!(self
+                .telegram_ativo_ref()
+                .map(|t| t.transferencias())
+                .unwrap_or_default())),
             "transferenciaCancelar" => {
                 let id = a0.and_then(|v| v.as_str()).unwrap_or("");
                 self.telegram_ativo().transferir_cancelar(id);
-                self.log("info", "telegram", "Cancelamento de transferência solicitado.");
+                self.log(
+                    "info",
+                    "telegram",
+                    "Cancelamento de transferência solicitado.",
+                );
                 Ok(json!(true))
             }
             "transferenciaLimpar" => {
                 let id = a0.and_then(|v| v.as_str()).unwrap_or("");
+                self.transferencias_aplicadas.remove(id);
                 self.telegram_ativo().transferir_limpar(id);
                 Ok(json!(true))
             }
@@ -1969,7 +2415,11 @@ impl Backend {
                     .map(|t| t.transferencias())
                     .unwrap_or_default()
                     .into_iter()
-                    .find(|t| t.caminho_virtual == arq.caminho && t.direcao == "enviar" && t.status == "rodando")
+                    .find(|t| {
+                        t.caminho_virtual == arq.caminho
+                            && t.direcao == "enviar"
+                            && t.status == "rodando"
+                    })
                 {
                     return Ok(json!({ "id": t.id, "jaRodando": true }));
                 }
@@ -2001,10 +2451,24 @@ impl Backend {
             }
             "arquivoMover" => {
                 let o = a0.cloned().unwrap_or_else(|| json!({}));
-                let caminho = o.get("caminho").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let destino = o.get("destino").and_then(|v| v.as_str()).unwrap_or("/").to_string();
-                let sobrescrever = o.get("sobrescrever").and_then(|v| v.as_bool()).unwrap_or(false);
-                let renomear_auto = o.get("renomearAuto").and_then(|v| v.as_bool()).unwrap_or(false);
+                let caminho = o
+                    .get("caminho")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let destino = o
+                    .get("destino")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("/")
+                    .to_string();
+                let sobrescrever = o
+                    .get("sobrescrever")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let renomear_auto = o
+                    .get("renomearAuto")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
                 let nome_alvo = o
                     .get("nomeDestino")
                     .and_then(|v| v.as_str())
@@ -2018,32 +2482,61 @@ impl Backend {
                     } else if store.existe_item(&alvo) && !sobrescrever && !renomear_auto {
                         return Err(erro_conflito(&[nome_alvo.clone()]));
                     } else {
-                        let alvo_final = if store.existe_item(&alvo) && renomear_auto && !sobrescrever {
-                            caminho_join(&destino, &nome_unico(&store, &destino, &nome_alvo))
-                        } else {
-                            alvo
-                        };
-                        let n = store.mover_para(&caminho, &alvo_final, &self.config.pasta_dados, sobrescrever)?;
+                        let alvo_final =
+                            if store.existe_item(&alvo) && renomear_auto && !sobrescrever {
+                                caminho_join(&destino, &nome_unico(&store, &destino, &nome_alvo))
+                            } else {
+                                alvo
+                            };
+                        let n = store.mover_para(
+                            &caminho,
+                            &alvo_final,
+                            &self.config.pasta_dados,
+                            sobrescrever,
+                        )?;
                         store.salvar(&self.config.pasta_dados);
                         n
                     }
                 };
+                if !sobrescrever
+                    && normalizar_caminho_virtual(&novo) != normalizar_caminho_virtual(&caminho)
+                {
+                    self.guardar_desfazer(AcaoDesfazer::RestaurarMovimento {
+                        atual: novo.clone(),
+                        origem: normalizar_caminho_virtual(&caminho),
+                        descricao: format!("Mover {}", novo.rsplit('/').next().unwrap_or(&novo)),
+                    });
+                }
                 self.log("ok", "app", format!("Movido: {caminho} → {novo}"));
                 Ok(json!(novo))
             }
             "arquivoCopiar" => {
                 let caminhos: Vec<String> = match a0 {
                     Some(Value::String(s)) => vec![s.clone()],
-                    Some(Value::Array(arr)) => arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect(),
+                    Some(Value::Array(arr)) => arr
+                        .iter()
+                        .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                        .collect(),
                     Some(Value::Object(o)) => o
                         .get("caminhos")
                         .and_then(|v| v.as_array())
-                        .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                                .collect()
+                        })
                         .unwrap_or_default(),
                     _ => Vec::new(),
                 };
                 self.clipboard = caminhos.clone();
-                self.log("info", "app", format!("{} item(ns) copiado(s) para a área de transferência do EliDisk.", caminhos.len()));
+                self.log(
+                    "info",
+                    "app",
+                    format!(
+                        "{} item(ns) copiado(s) para a área de transferência do EliDisk.",
+                        caminhos.len()
+                    ),
+                );
                 Ok(json!(caminhos.len()))
             }
             "colar" => {
@@ -2058,7 +2551,8 @@ impl Backend {
                     .unwrap_or(false);
                 let renomear_auto = a0
                     .and_then(|v| v.get("renomearAuto"))
-                    .and_then(|v| v.as_bool()).unwrap_or(false);
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
                 let caminhos = self.clipboard.clone();
                 if caminhos.is_empty() {
                     return Err("Nada copiado para colar. Copie um item primeiro.".into());
@@ -2084,21 +2578,44 @@ impl Backend {
                         } else {
                             alvo
                         };
-                        if let Ok(lista) = store.copiar_como(c, &alvo_final, &self.config.pasta_dados, sobrescrever && existe) {
+                        if let Ok(lista) = store.copiar_como(
+                            c,
+                            &alvo_final,
+                            &self.config.pasta_dados,
+                            sobrescrever && existe,
+                        ) {
                             criados += lista.len();
                         }
                     }
                     store.salvar(&self.config.pasta_dados);
                 }
-                self.log("ok", "app", format!("{criados} item(ns) colados em {destino}."));
+                self.log(
+                    "ok",
+                    "app",
+                    format!("{criados} item(ns) colados em {destino}."),
+                );
                 Ok(json!({ "criados": criados }))
             }
             "arquivoCopiarDireto" => {
                 let o = a0.cloned().unwrap_or_else(|| json!({}));
-                let caminho = o.get("caminho").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let destino = o.get("destino").and_then(|v| v.as_str()).unwrap_or("/").to_string();
-                let sobrescrever = o.get("sobrescrever").and_then(|v| v.as_bool()).unwrap_or(false);
-                let renomear_auto = o.get("renomearAuto").and_then(|v| v.as_bool()).unwrap_or(false);
+                let caminho = o
+                    .get("caminho")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let destino = o
+                    .get("destino")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("/")
+                    .to_string();
+                let sobrescrever = o
+                    .get("sobrescrever")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let renomear_auto = o
+                    .get("renomearAuto")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
                 let criados = {
                     let mut store = self.store.lock().unwrap();
                     let nome = ultimo_segmento(&caminho);
@@ -2112,7 +2629,12 @@ impl Backend {
                     } else {
                         alvo
                     };
-                    let r = store.copiar_como(&caminho, &alvo_final, &self.config.pasta_dados, sobrescrever && existe)?;
+                    let r = store.copiar_como(
+                        &caminho,
+                        &alvo_final,
+                        &self.config.pasta_dados,
+                        sobrescrever && existe,
+                    )?;
                     store.salvar(&self.config.pasta_dados);
                     r
                 };
@@ -2121,13 +2643,23 @@ impl Backend {
             }
             "pastaCriar" => {
                 let caminho = a0.and_then(|v| v.as_str()).unwrap_or("");
-                let ok = {
+                let (ok, novas) = {
                     let mut store = self.store.lock().unwrap();
+                    let novas = pastas_ausentes(&store, caminho);
                     let ok = store.criar_pasta(caminho);
                     store.salvar(&self.config.pasta_dados);
-                    ok
+                    (ok, novas)
                 };
                 if ok {
+                    if !novas.is_empty() {
+                        self.guardar_desfazer(AcaoDesfazer::RemoverPastasVazias {
+                            caminhos: novas,
+                            descricao: format!(
+                                "Criar pasta {}",
+                                caminho.rsplit('/').next().unwrap_or(caminho)
+                            ),
+                        });
+                    }
                     self.log("ok", "app", format!("Pasta criada: {caminho}"));
                     Ok(json!(ok))
                 } else {
@@ -2136,14 +2668,27 @@ impl Backend {
             }
             "pastaExcluir" => {
                 let caminho = a0.and_then(|v| v.as_str()).unwrap_or("");
-                let ok = {
+                let (ok, pastas) = {
                     let mut store = self.store.lock().unwrap();
+                    let pastas = pastas_abaixo(&store, caminho);
                     let ok = store.pasta_para_lixeira(caminho);
                     store.salvar(&self.config.pasta_dados);
-                    ok
+                    (ok, pastas)
                 };
                 if ok {
-                    self.log("aviso", "app", format!("Pasta movida para a lixeira: {caminho}"));
+                    self.guardar_desfazer(AcaoDesfazer::RestaurarLixeira {
+                        caminho: normalizar_caminho_virtual(caminho),
+                        pastas,
+                        descricao: format!(
+                            "Mover pasta {} para a lixeira",
+                            caminho.rsplit('/').next().unwrap_or(caminho)
+                        ),
+                    });
+                    self.log(
+                        "aviso",
+                        "app",
+                        format!("Pasta movida para a lixeira: {caminho}"),
+                    );
                 }
                 Ok(json!(ok))
             }
@@ -2157,6 +2702,13 @@ impl Backend {
                     store.salvar(&self.config.pasta_dados);
                     r
                 };
+                if normalizar_caminho_virtual(caminho) != normalizar_caminho_virtual(&r) {
+                    self.guardar_desfazer(AcaoDesfazer::RestaurarMovimento {
+                        atual: r.clone(),
+                        origem: normalizar_caminho_virtual(caminho),
+                        descricao: format!("Renomear para {}", r.rsplit('/').next().unwrap_or(&r)),
+                    });
+                }
                 self.log("ok", "app", format!("Pasta renomeada: {caminho} → {r}"));
                 Ok(json!(r))
             }
@@ -2167,17 +2719,42 @@ impl Backend {
                     store.salvar(&self.config.pasta_dados);
                     n
                 };
-                self.log("ok", "app", format!("Lixeira esvaziada: {n} arquivo(s) removido(s)."));
+                self.log(
+                    "ok",
+                    "app",
+                    format!("Lixeira esvaziada: {n} arquivo(s) removido(s)."),
+                );
                 Ok(json!(n))
             }
             "importarArquivo" => {
                 let o = a0.cloned().unwrap_or_else(|| json!({}));
-                let local = o.get("caminhoLocal").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let destino = o.get("destino").and_then(|v| v.as_str()).unwrap_or("/").to_string();
-                let sobrescrever = o.get("sobrescrever").and_then(|v| v.as_bool()).unwrap_or(false);
-                let renomear_auto = o.get("renomearAuto").and_then(|v| v.as_bool()).unwrap_or(false);
+                let local = o
+                    .get("caminhoLocal")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let destino = o
+                    .get("destino")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("/")
+                    .to_string();
+                let sobrescrever = o
+                    .get("sobrescrever")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let renomear_auto = o
+                    .get("renomearAuto")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
                 let destino_final = if destino.ends_with('/') {
-                    format!("{}{}", destino, Path::new(&local).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())
+                    format!(
+                        "{}{}",
+                        destino,
+                        Path::new(&local)
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_default()
+                    )
                 } else {
                     destino.to_string()
                 };
@@ -2190,14 +2767,25 @@ impl Backend {
                             return Err(erro_conflito(&[ultimo_segmento(&destino_final)]));
                         }
                         if renomear_auto && !sobrescrever {
-                            caminho_join(&caminho_pai(&destino_final), &nome_unico(&store, &caminho_pai(&destino_final), &ultimo_segmento(&destino_final)))
+                            caminho_join(
+                                &caminho_pai(&destino_final),
+                                &nome_unico(
+                                    &store,
+                                    &caminho_pai(&destino_final),
+                                    &ultimo_segmento(&destino_final),
+                                ),
+                            )
                         } else {
                             destino_final
                         }
                     } else {
                         destino_final
                     };
-                    let mut arq = store.importar_local(Path::new(&local), &destino_final, &self.config.pasta_dados)?;
+                    let mut arq = store.importar_local(
+                        Path::new(&local),
+                        &destino_final,
+                        &self.config.pasta_dados,
+                    )?;
                     if let Some(x) = store.arquivos.iter_mut().find(|x| x.id == arq.id) {
                         x.origem = "local".into();
                         arq = x.clone();
@@ -2205,7 +2793,15 @@ impl Backend {
                     store.salvar(&self.config.pasta_dados);
                     arq
                 };
-                self.log("ok", "app", format!("Importado: {} ({}).", arq.caminho, crate::domain::tamanho_humano(arq.tamanho)));
+                self.log(
+                    "ok",
+                    "app",
+                    format!(
+                        "Importado: {} ({}).",
+                        arq.caminho,
+                        crate::domain::tamanho_humano(arq.tamanho)
+                    ),
+                );
                 self.iniciar_envio_arquivo(&arq);
                 Ok(json!(arquivo_json(&arq)))
             }
@@ -2227,16 +2823,17 @@ impl Backend {
                     .and_then(|v| v.get("reusarEscolha"))
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false);
-                let arquivos: Vec<std::path::PathBuf> = if reusar && !self.ultimo_import_lote.is_empty() {
-                    self.ultimo_import_lote.clone()
-                } else {
-                    let escolhidos = rfd::FileDialog::new()
-                        .set_title("Adicionar arquivos ao EliDisk")
-                        .pick_files()
-                        .unwrap_or_default();
-                    self.ultimo_import_lote = escolhidos.clone();
-                    escolhidos
-                };
+                let arquivos: Vec<std::path::PathBuf> =
+                    if reusar && !self.ultimo_import_lote.is_empty() {
+                        self.ultimo_import_lote.clone()
+                    } else {
+                        let escolhidos = rfd::FileDialog::new()
+                            .set_title("Adicionar arquivos ao EliDisk")
+                            .pick_files()
+                            .unwrap_or_default();
+                        self.ultimo_import_lote = escolhidos.clone();
+                        escolhidos
+                    };
                 if arquivos.is_empty() {
                     return Ok(json!(Vec::<String>::new()));
                 }
@@ -2248,7 +2845,10 @@ impl Backend {
                     let alvos: Vec<String> = arquivos
                         .iter()
                         .map(|local| {
-                            let nome = local.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                            let nome = local
+                                .file_name()
+                                .map(|n| n.to_string_lossy().to_string())
+                                .unwrap_or_default();
                             caminho_join(&destino, &nome)
                         })
                         .collect();
@@ -2262,7 +2862,10 @@ impl Backend {
                     }
                     let mut planejados = std::collections::HashSet::new();
                     for (local, alvo) in arquivos.iter().zip(alvos.iter()) {
-                        let alvo_final = if (store.existe_item(alvo) || planejados.contains(alvo)) && renomear_auto && !sobrescrever {
+                        let alvo_final = if (store.existe_item(alvo) || planejados.contains(alvo))
+                            && renomear_auto
+                            && !sobrescrever
+                        {
                             // nome_unico olha o índice; planejados cobre duplicados do lote.
                             let mut nome2 = nome_unico(&store, &destino, &ultimo_segmento(alvo));
                             while planejados.contains(&caminho_join(&destino, &nome2)) {
@@ -2274,7 +2877,9 @@ impl Backend {
                             alvo.clone()
                         };
                         planejados.insert(alvo_final.clone());
-                        if let Ok(mut a) = store.importar_local(local, &alvo_final, &self.config.pasta_dados) {
+                        if let Ok(mut a) =
+                            store.importar_local(local, &alvo_final, &self.config.pasta_dados)
+                        {
                             if let Some(x) = store.arquivos.iter_mut().find(|x| x.id == a.id) {
                                 x.origem = "local".into();
                                 a = x.clone();
@@ -2286,15 +2891,21 @@ impl Backend {
                     store.salvar(&self.config.pasta_dados);
                 }
                 self.ultimo_import_lote.clear();
-                self.log("ok", "app", format!("{} arquivo(s) importado(s) para {destino}.", importados.len()));
+                self.log(
+                    "ok",
+                    "app",
+                    format!(
+                        "{} arquivo(s) importado(s) para {destino}.",
+                        importados.len()
+                    ),
+                );
                 for a in &importados_objs {
                     self.iniciar_envio_arquivo(a);
                 }
                 Ok(json!(importados))
             }
             "importarBytes" => {
-                // Arquivos soltos (arrastar e soltar do Windows) chegam como
-                // bytes pela WebView — só para arquivos pequenos (a UI limita).
+                // O limite também é imposto no backend para não depender da UI.
                 let o = a0.cloned().unwrap_or_else(|| json!({}));
                 let nome_bruto = o.get("nome").and_then(|v| v.as_str()).unwrap_or("arquivo");
                 let nome = Path::new(nome_bruto)
@@ -2302,16 +2913,37 @@ impl Backend {
                     .map(|n| n.to_string_lossy().to_string())
                     .filter(|n| !n.is_empty())
                     .unwrap_or_else(|| "arquivo".to_string());
-                let destino = o.get("destino").and_then(|v| v.as_str()).unwrap_or("/").to_string();
-                let sobrescrever = o.get("sobrescrever").and_then(|v| v.as_bool()).unwrap_or(false);
-                let renomear_auto = o.get("renomearAuto").and_then(|v| v.as_bool()).unwrap_or(false);
+                let destino = o
+                    .get("destino")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("/")
+                    .to_string();
+                let sobrescrever = o
+                    .get("sobrescrever")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let renomear_auto = o
+                    .get("renomearAuto")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
                 let b64 = o.get("base64").and_then(|v| v.as_str()).unwrap_or("");
+                if b64.len() > MAX_IMPORTAR_BASE64_BYTES {
+                    return Err("O arquivo solto excede o limite de 25 MiB.".into());
+                }
                 let bytes = base64::engine::general_purpose::STANDARD
                     .decode(b64)
                     .map_err(|e| format!("Conteúdo inválido do arquivo solto: {e}"))?;
+                if bytes.len() > MAX_IMPORTAR_BYTES {
+                    return Err("O arquivo solto excede o limite de 25 MiB.".into());
+                }
                 let _ = std::fs::create_dir_all(&self.config.pasta_dados);
-                let tmp = Path::new(&self.config.pasta_dados).join(format!("tmp-drop-{}", crate::domain::novo_id("drop")));
-                std::fs::write(&tmp, &bytes).map_err(|e| format!("Falha ao gravar o arquivo solto: {e}"))?;
+                let tmp = Path::new(&self.config.pasta_dados)
+                    .join(format!("tmp-drop-{}", crate::domain::novo_id("drop")));
+                if let Err(e) = std::fs::write(&tmp, &bytes) {
+                    let _ = std::fs::remove_file(&tmp);
+                    return Err(format!("Falha ao gravar o arquivo solto: {e}"));
+                }
+                drop(bytes);
                 let arq = {
                     let mut store = self.store.lock().unwrap();
                     let alvo = caminho_join(&destino, &nome);
@@ -2343,20 +2975,127 @@ impl Backend {
                 };
                 let _ = std::fs::remove_file(&tmp);
                 let arq = arq?;
-                self.log("ok", "app", format!("Importado (solto): {} ({}).", arq.caminho, crate::domain::tamanho_humano(arq.tamanho)));
+                self.log(
+                    "ok",
+                    "app",
+                    format!(
+                        "Importado (solto): {} ({}).",
+                        arq.caminho,
+                        crate::domain::tamanho_humano(arq.tamanho)
+                    ),
+                );
                 self.iniciar_envio_arquivo(&arq);
                 Ok(json!(arquivo_json(&arq)))
+            }
+            "arquivoMediaUrl" => {
+                let caminho = a0.and_then(|v| v.as_str()).unwrap_or("");
+                let dav = self
+                    .dav
+                    .as_ref()
+                    .ok_or_else(|| "Servidor local de arquivos indisponível.".to_string())?;
+                let (url, grant) = dav.url_midia(caminho)?;
+                Ok(json!({ "url": url, "grant": grant }))
+            }
+            "arquivoMediaRevogar" => {
+                let grant = a0.and_then(|v| v.as_str()).unwrap_or("");
+                if let Some(dav) = self.dav.as_ref() {
+                    dav.revogar_midia(grant);
+                }
+                Ok(json!(true))
             }
             "arquivoAbrir" => {
                 let caminho = a0.and_then(|v| v.as_str()).unwrap_or("");
                 let blob = {
                     let store = self.store.lock().unwrap();
-                    store.por_caminho(caminho).map(|a| store.caminho_blob(&self.config.pasta_dados, a))
+                    store
+                        .por_caminho(caminho)
+                        .map(|a| store.caminho_blob(&self.config.pasta_dados, a))
                 };
                 if let Some(b) = blob {
                     abrir_caminho(&b.display().to_string());
                 }
                 Ok(json!(true))
+            }
+            "arquivoPrevia" => {
+                let caminho = a0.and_then(|v| v.as_str()).unwrap_or("");
+                let (nome, blob, tamanho) = {
+                    let store = self.store.lock().unwrap();
+                    let Some(arq) = store.por_caminho(caminho) else {
+                        return Err("Arquivo não encontrado no índice.".into());
+                    };
+                    (
+                        arq.nome.clone(),
+                        store.caminho_blob(&self.config.pasta_dados, arq),
+                        arq.tamanho,
+                    )
+                };
+                let ext = Path::new(&nome)
+                    .extension()
+                    .and_then(|x| x.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                let mime = match ext.as_str() {
+                    "png" => Some("image/png"),
+                    "jpg" | "jpeg" => Some("image/jpeg"),
+                    "gif" => Some("image/gif"),
+                    "webp" => Some("image/webp"),
+                    "bmp" => Some("image/bmp"),
+                    _ => None,
+                };
+                let texto = matches!(
+                    ext.as_str(),
+                    "txt"
+                        | "md"
+                        | "csv"
+                        | "json"
+                        | "log"
+                        | "xml"
+                        | "yaml"
+                        | "yml"
+                        | "toml"
+                        | "ini"
+                        | "rs"
+                        | "js"
+                        | "css"
+                        | "py"
+                        | "html"
+                );
+                let limite = if mime.is_some() {
+                    16 * 1024 * 1024usize
+                } else {
+                    1024 * 1024usize
+                };
+                if mime.is_none() && !texto {
+                    return Ok(
+                        json!({ "tipo": "indisponivel", "mensagem": "A prévia não está disponível para este formato." }),
+                    );
+                }
+                if tamanho > limite as u64 {
+                    return Ok(
+                        json!({ "tipo": "indisponivel", "mensagem": "O arquivo é grande demais para uma prévia rápida." }),
+                    );
+                }
+                let arquivo = std::fs::File::open(&blob)
+                    .map_err(|e| format!("Não foi possível abrir a prévia: {e}"))?;
+                let mut bytes = Vec::with_capacity(tamanho.min(limite as u64) as usize);
+                arquivo
+                    .take(limite as u64 + 1)
+                    .read_to_end(&mut bytes)
+                    .map_err(|e| e.to_string())?;
+                if bytes.len() > limite {
+                    return Ok(
+                        json!({ "tipo": "indisponivel", "mensagem": "O arquivo é grande demais para uma prévia rápida." }),
+                    );
+                }
+                if let Some(mime) = mime {
+                    Ok(
+                        json!({ "tipo": "imagem", "mime": mime, "dados": base64::engine::general_purpose::STANDARD.encode(bytes) }),
+                    )
+                } else {
+                    Ok(
+                        json!({ "tipo": "texto", "dados": String::from_utf8_lossy(&bytes).to_string() }),
+                    )
+                }
             }
             "arquivoExportar" => {
                 let caminho = a0.and_then(|v| v.as_str()).unwrap_or("");
@@ -2375,10 +3114,14 @@ impl Backend {
                             self.iniciar_download_arquivo(&arq, &destino_txt)?;
                             return Ok(json!(destino_txt));
                         }
-                        let blob = IndexStore::pasta_storage(&self.config.pasta_dados).join(&arq.blob);
+                        let blob = IndexStore::caminho_blob_por_nome(&self.config.pasta_dados, &arq.blob, &arq.id);
                         if blob.is_file() {
                             std::fs::copy(&blob, &destino).map_err(|e| e.to_string())?;
-                            self.log("ok", "app", format!("Exportado: {caminho} → {}", destino.display()));
+                            self.log(
+                                "ok",
+                                "app",
+                                format!("Exportado: {caminho} → {}", destino.display()),
+                            );
                             return Ok(json!(destino_txt));
                         }
                     }
@@ -2393,7 +3136,12 @@ impl Backend {
                 if nome.is_empty() {
                     return Err("Informe o nome da categoria.".into());
                 }
-                if !self.config.categorias.iter().any(|c| c.eq_ignore_ascii_case(&nome)) {
+                if !self
+                    .config
+                    .categorias
+                    .iter()
+                    .any(|c| c.eq_ignore_ascii_case(&nome))
+                {
                     self.config.categorias.push(nome.clone());
                     self.config.salvar();
                     self.log("ok", "app", format!("Categoria criada: {nome}"));
@@ -2418,7 +3166,10 @@ impl Backend {
             // ---------- registro / diagnóstico ----------
             "logs" => {
                 let o = a0.cloned().unwrap_or_else(|| json!({}));
-                let nivel = o.get("nivel").and_then(|v| v.as_str()).unwrap_or(&self.config.log_nivel);
+                let nivel = o
+                    .get("nivel")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(&self.config.log_nivel);
                 let area = o.get("area").and_then(|v| v.as_str()).unwrap_or("todas");
                 let busca = o.get("busca").and_then(|v| v.as_str()).unwrap_or("");
                 Ok(self.registro.json(nivel, area, busca))
@@ -2468,21 +3219,41 @@ impl Backend {
 
     fn conta_adicionar(&mut self, a0: Option<&Value>) -> Result<Value, String> {
         let o = a0.cloned().unwrap_or_else(|| json!({}));
-        let nome = o.get("nome").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-        let telefone = normalizar_telefone(o.get("telefone").and_then(|v| v.as_str()).unwrap_or(""))
-            .ok_or_else(|| "Telefone inválido. Use DDD + número, ex.: +55 11 99999-9999.".to_string())?;
+        let nome = o
+            .get("nome")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let telefone =
+            normalizar_telefone(o.get("telefone").and_then(|v| v.as_str()).unwrap_or(""))
+                .ok_or_else(|| {
+                    "Telefone inválido. Use DDD + número, ex.: +55 11 99999-9999.".to_string()
+                })?;
         if nome.is_empty() {
             return Err("Dê um nome para identificar a conta.".into());
         }
-        let api_id = o.get("apiId").and_then(|v| v.as_str()).unwrap_or("").to_string();
-        let api_hash = o.get("apiHash").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let api_id = o
+            .get("apiId")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let api_hash = o
+            .get("apiHash")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
         let conta = ContaTelegram::nova(nome.clone(), telefone.clone(), api_id, api_hash);
         if self.config.contas.is_empty() {
             self.config.conta_ativa = conta.id.clone();
         }
         self.config.contas.push(conta.clone());
         self.config.salvar();
-        self.log("ok", "telegram", format!("Conta adicionada: {nome} ({telefone})."));
+        self.log(
+            "ok",
+            "telegram",
+            format!("Conta adicionada: {nome} ({telefone})."),
+        );
         Ok(json!({ "id": conta.id, "nome": conta.nome, "telefone": conta.telefone }))
     }
 
@@ -2490,26 +3261,34 @@ impl Backend {
     /// existem; senão, o mock de demonstração.
     fn atualizar_servico_conta(&mut self, conta_id: &str) {
         if let Some(conta) = self.config.contas.iter().find(|c| c.id == conta_id) {
-            let service: Box<dyn TelegramService> = if !conta.api_id.trim().is_empty() && !conta.api_hash.trim().is_empty() {
-                match conta.api_id.trim().parse::<i32>() {
-                    Ok(id_num) => {
-                        let dir = Path::new(&self.config.pasta_dados).join("sessions");
-                        let _ = std::fs::create_dir_all(&dir);
-                        let sanit: String = conta.id
-                            .chars()
-                            .map(|ch| if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' { ch } else { '_' })
-                            .collect();
-                        Box::new(TelegramGrammers::novo(
-                            id_num,
-                            conta.api_hash.clone(),
-                            dir.join(format!("{sanit}.session")),
-                        ))
+            let service: Box<dyn TelegramService> =
+                if !conta.api_id.trim().is_empty() && !conta.api_hash.trim().is_empty() {
+                    match conta.api_id.trim().parse::<i32>() {
+                        Ok(id_num) => {
+                            let dir = Path::new(&self.config.pasta_dados).join("sessions");
+                            let _ = std::fs::create_dir_all(&dir);
+                            let sanit: String = conta
+                                .id
+                                .chars()
+                                .map(|ch| {
+                                    if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+                                        ch
+                                    } else {
+                                        '_'
+                                    }
+                                })
+                                .collect();
+                            Box::new(TelegramGrammers::novo(
+                                id_num,
+                                conta.api_hash.clone(),
+                                dir.join(format!("{sanit}.session")),
+                            ))
+                        }
+                        Err(_) => Box::new(TelegramMock::default()),
                     }
-                    Err(_) => Box::new(TelegramMock::default()),
-                }
-            } else {
-                Box::new(TelegramMock::default())
-            };
+                } else {
+                    Box::new(TelegramMock::default())
+                };
             self.telegram.insert(conta_id.to_string(), service);
         }
     }
@@ -2573,13 +3352,28 @@ impl Backend {
         if conta.sessao_salva {
             self.telegram_ativo().restaurar_sessao(&conta.telefone);
             if self.conectado() {
-                self.log("ok", "telegram", format!("Conta ativa: {} — sessão restaurada.", conta.nome));
+                self.log(
+                    "ok",
+                    "telegram",
+                    format!("Conta ativa: {} — sessão restaurada.", conta.nome),
+                );
                 self.ao_entrar();
             } else {
-                self.log("aviso", "telegram", format!("Conta ativa: {}. Sessão não retomada — faça login.", conta.nome));
+                self.log(
+                    "aviso",
+                    "telegram",
+                    format!(
+                        "Conta ativa: {}. Sessão não retomada — faça login.",
+                        conta.nome
+                    ),
+                );
             }
         } else {
-            self.log("info", "telegram", format!("Conta ativa: {}. Faça login para conectar.", conta.nome));
+            self.log(
+                "info",
+                "telegram",
+                format!("Conta ativa: {}. Faça login para conectar.", conta.nome),
+            );
         }
         self.config.salvar();
         Ok(json!(true))
@@ -2598,18 +3392,32 @@ impl Backend {
         if era_ativa {
             self.config.sessao_salva = false;
             self.config.telefone.clear();
-            self.config.conta_ativa = self.config.contas.first().map(|c| c.id.clone()).unwrap_or_default();
+            self.config.conta_ativa = self
+                .config
+                .contas
+                .first()
+                .map(|c| c.id.clone())
+                .unwrap_or_default();
             self.garantir_servico_ativo();
         }
         self.config.salvar();
-        self.log("aviso", "telegram", "Conta removida do EliDisk. A sessão no Telegram não foi afetada.");
+        self.log(
+            "aviso",
+            "telegram",
+            "Conta removida do EliDisk. A sessão no Telegram não foi afetada.",
+        );
         Ok(json!(true))
     }
 
     fn conta_renomear(&mut self, a0: Option<&Value>) -> Result<Value, String> {
         let o = a0.cloned().unwrap_or_else(|| json!({}));
         let id = o.get("id").and_then(|v| v.as_str()).unwrap_or("");
-        let nome = o.get("nome").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+        let nome = o
+            .get("nome")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
         if nome.is_empty() {
             return Err("Informe o novo nome.".into());
         }
@@ -2625,8 +3433,16 @@ impl Backend {
     fn conta_definir_api(&mut self, a0: Option<&Value>) -> Result<Value, String> {
         let o = a0.cloned().unwrap_or_else(|| json!({}));
         let id = o.get("id").and_then(|v| v.as_str()).unwrap_or("");
-        let api_id = o.get("apiId").and_then(|v| v.as_str()).unwrap_or("").to_string();
-        let api_hash = o.get("apiHash").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let api_id = o
+            .get("apiId")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let api_hash = o
+            .get("apiHash")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
         if let Some(c) = self.config.contas.iter_mut().find(|c| c.id == id) {
             c.api_id = api_id.clone();
             c.api_hash = api_hash.clone();
@@ -2635,10 +3451,18 @@ impl Backend {
                 self.config.api_hash = api_hash;
             }
             self.config.salvar();
-            self.log("ok", "telegram", "Credenciais MTProto salvas (api_id/api_hash).");
+            self.log(
+                "ok",
+                "telegram",
+                "Credenciais MTProto salvas (api_id/api_hash).",
+            );
             if self.config.conta_ativa == id {
                 self.atualizar_servico_conta(id);
-                self.log("info", "telegram", "Adapter MTProto real ativo para esta conta — faça login para conectar.");
+                self.log(
+                    "info",
+                    "telegram",
+                    "Adapter MTProto real ativo para esta conta — faça login para conectar.",
+                );
             }
             Ok(json!(true))
         } else {
@@ -2673,16 +3497,40 @@ impl Backend {
 
     fn bot_salvar(&mut self, a0: Option<&Value>) -> Result<Value, String> {
         let o = a0.cloned().unwrap_or_else(|| json!({}));
-        let id = o.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
-        let nome = o.get("nome").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-        let token = o.get("token").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+        let id = o
+            .get("id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let nome = o
+            .get("nome")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let token = o
+            .get("token")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
         let comandos: Vec<String> = o
             .get("comandos")
             .and_then(|v| v.as_array())
-            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.trim().to_string())).filter(|s| !s.is_empty()).collect())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(|s| s.trim().to_string()))
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
             .unwrap_or_default();
         let ativo = o.get("ativo").and_then(|v| v.as_bool()).unwrap_or(true);
-        let chat = o.get("chatPadrao").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+        let chat = o
+            .get("chatPadrao")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
         if nome.is_empty() {
             return Err("Dê um nome ao bot.".into());
         }
@@ -2726,7 +3574,11 @@ impl Backend {
     fn bot_excluir(&mut self, id: &str) -> Result<Value, String> {
         self.config.bots.retain(|b| b.id != id);
         self.config.salvar();
-        self.log("aviso", "bots", "Bot removido do EliDisk (o bot no Telegram continua existindo).");
+        self.log(
+            "aviso",
+            "bots",
+            "Bot removido do EliDisk (o bot no Telegram continua existindo).",
+        );
         Ok(json!(true))
     }
 
@@ -2763,7 +3615,16 @@ impl Backend {
         self.config.salvar();
         match resultado {
             Ok(info) => {
-                self.log("ok", "bots", format!("Bot validado: @{}.", info.get("username").and_then(|v| v.as_str()).unwrap_or("bot")));
+                self.log(
+                    "ok",
+                    "bots",
+                    format!(
+                        "Bot validado: @{}.",
+                        info.get("username")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("bot")
+                    ),
+                );
                 let enviado = if !chat.trim().is_empty() && !texto.trim().is_empty() {
                     Some(bots::enviar(&bot, chat, texto)?)
                 } else {
@@ -2787,7 +3648,11 @@ impl Backend {
             .cloned()
             .ok_or_else(|| "Bot não encontrado.".to_string())?;
         let n = bots::sincronizar_comandos(&bot)?;
-        self.log("ok", "bots", format!("{n} comando(s) registrados no Telegram."));
+        self.log(
+            "ok",
+            "bots",
+            format!("{n} comando(s) registrados no Telegram."),
+        );
         Ok(json!(n))
     }
 
@@ -2800,16 +3665,34 @@ impl Backend {
             }
         }
         let o = a0.cloned().unwrap_or_else(|| json!({}));
-        let tipo = o.get("tipo").and_then(|v| v.as_str()).unwrap_or("conversa").to_string();
-        let origem = o.get("origem").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-        let destino = o.get("destino").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+        let tipo = o
+            .get("tipo")
+            .and_then(|v| v.as_str())
+            .unwrap_or("conversa")
+            .to_string();
+        let origem = o
+            .get("origem")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let destino = o
+            .get("destino")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
         let mensagens = o.get("mensagens").and_then(|v| v.as_bool()).unwrap_or(true);
         let midias = o.get("midias").and_then(|v| v.as_bool()).unwrap_or(true);
         if origem.is_empty() || destino.is_empty() {
             return Err("Informe a origem e o destino da clonagem.".into());
         }
         let job = CloneJob::novo(&tipo, &origem, &destino, mensagens, midias);
-        self.log("info", "clone", format!("Clonagem iniciada ({tipo}): {origem} → {destino}."));
+        self.log(
+            "info",
+            "clone",
+            format!("Clonagem iniciada ({tipo}): {origem} → {destino}."),
+        );
         self.clone = Some(job.clone());
         Ok(job.json())
     }
@@ -2818,10 +3701,24 @@ impl Backend {
 
     fn arquivos_listar(&mut self, a0: Option<&Value>) -> Result<Value, String> {
         let o = a0.cloned().unwrap_or_else(|| json!({}));
-        let pasta = normalizar_caminho_virtual(o.get("pasta").and_then(|v| v.as_str()).unwrap_or("/"));
-        let busca = o.get("busca").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-        let categoria = o.get("categoria").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-        let favoritos = o.get("favoritos").and_then(|v| v.as_bool()).unwrap_or(false);
+        let pasta =
+            normalizar_caminho_virtual(o.get("pasta").and_then(|v| v.as_str()).unwrap_or("/"));
+        let busca = o
+            .get("busca")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let categoria = o
+            .get("categoria")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let favoritos = o
+            .get("favoritos")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
         let lixeira = o.get("lixeira").and_then(|v| v.as_bool()).unwrap_or(false);
 
         let store = self.store.lock().unwrap();
@@ -2856,12 +3753,23 @@ impl Backend {
         if !lixeira && busca.is_empty() {
             for p in store.subpastas(&pasta) {
                 let nome = p.rsplit('/').next().unwrap_or("").to_string();
-                let qtd = store.arquivos.iter().filter(|a| !a.lixeira && a.caminho.starts_with(&format!("{p}/"))).count();
-                let favorita = store.pastas.iter().find(|x| x.caminho == p).map(|x| x.favorita).unwrap_or(false);
+                let qtd = store
+                    .arquivos
+                    .iter()
+                    .filter(|a| !a.lixeira && a.caminho.starts_with(&format!("{p}/")))
+                    .count();
+                let favorita = store
+                    .pastas
+                    .iter()
+                    .find(|x| x.caminho == p)
+                    .map(|x| x.favorita)
+                    .unwrap_or(false);
                 if favoritos && !favorita {
                     continue;
                 }
-                pastas.push(json!({ "caminho": p, "nome": nome, "arquivos": qtd, "favorita": favorita }));
+                pastas.push(
+                    json!({ "caminho": p, "nome": nome, "arquivos": qtd, "favorita": favorita }),
+                );
             }
         }
 
@@ -2889,6 +3797,7 @@ impl Backend {
             "totalItens": itens.len(),
             "categorias": &self.config.categorias,
             "clipboard": self.clipboard.len(),
+            "desfazer": self.desfazer_estado(),
             "lixeira": lixeira,
         }))
     }
@@ -2896,7 +3805,9 @@ impl Backend {
     // ---------- about ----------
 
     fn about_json(&self) -> Value {
-        let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
+        let exe = std::env::current_exe()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
         let store = self.store.lock().unwrap();
         let arquivos = store.arquivos.iter().filter(|a| !a.lixeira).count();
         let mcp_config = json!({
@@ -2992,14 +3903,18 @@ impl Backend {
             return Ok(());
         }
         if self.dav.is_none() {
-            let state = Arc::new(WebDavState {
-                store: self.store.clone(),
-                pasta_dados: self.config.pasta_dados.clone(),
-                token: self.config.token_webdav.clone(),
-            });
+            let state = Arc::new(WebDavState::novo(
+                self.store.clone(),
+                self.config.pasta_dados.clone(),
+                self.config.token_webdav.clone(),
+            ));
             match WebDavServer::iniciar(state) {
                 Ok(server) => {
-                    self.log("info", "montagem", format!("Servidor WebDAV local na porta {}.", server.porta));
+                    self.log(
+                        "info",
+                        "montagem",
+                        format!("Servidor WebDAV local na porta {}.", server.porta),
+                    );
                     self.dav = Some(server);
                 }
                 Err(e) => return Err(format!("Falha no servidor WebDAV local: {e}")),
@@ -3018,7 +3933,15 @@ impl Backend {
             &self.config.pasta_dados,
         ) {
             Ok(modo) => {
-                self.log("ok", "montagem", format!("Unidade {}: montada ({})", self.montador.letra, modo.texto()));
+                self.log(
+                    "ok",
+                    "montagem",
+                    format!(
+                        "Unidade {}: montada ({})",
+                        self.montador.letra,
+                        modo.texto()
+                    ),
+                );
                 self.miniaturas_feitos = 0;
                 self.config.salvar();
                 Ok(())
@@ -3138,10 +4061,28 @@ fn abrir_caminho(caminho: &str) {
 }
 
 fn abrir_url(url: &str) {
-    let mut cmd = Command::new("cmd");
-    cmd.args(["/C", "start", "", url]);
+    if !url_http_valida(url) {
+        return;
+    }
+    #[cfg(windows)]
+    let mut cmd = Command::new("explorer.exe");
+    #[cfg(not(windows))]
+    let mut cmd = Command::new("xdg-open");
+    cmd.arg(url);
+    #[cfg(windows)]
     comando_oculto(&mut cmd);
     let _ = cmd.spawn();
+}
+
+fn url_http_valida(url: &str) -> bool {
+    let Some((esquema, restante)) = url.split_once("://") else {
+        return false;
+    };
+    let autoridade = restante.split(['/', '?', '#']).next().unwrap_or("");
+    matches!(esquema.to_ascii_lowercase().as_str(), "http" | "https")
+        && !autoridade.is_empty()
+        && url.len() <= 8_192
+        && !url.chars().any(|c| c.is_control() || c.is_whitespace())
 }
 
 fn copiar_para_area(texto: &str) -> Result<(), String> {
@@ -3150,7 +4091,9 @@ fn copiar_para_area(texto: &str) -> Result<(), String> {
     let mut cmd = Command::new("clip");
     cmd.stdin(Stdio::piped());
     comando_oculto(&mut cmd);
-    let mut filho = cmd.spawn().map_err(|e| format!("Não foi possível copiar: {e}"))?;
+    let mut filho = cmd
+        .spawn()
+        .map_err(|e| format!("Não foi possível copiar: {e}"))?;
     if let Some(stdin) = filho.stdin.as_mut() {
         stdin
             .write_all(texto.as_bytes())
@@ -3176,10 +4119,12 @@ fn definir_auto_start(ativo: bool) {
             .arg(valor)
             .arg("/f");
     } else {
-        cmd.arg("delete").arg(chave).arg("/v").arg("EliDisk").arg("/f");
+        cmd.arg("delete")
+            .arg(chave)
+            .arg("/v")
+            .arg("EliDisk")
+            .arg("/f");
     }
     comando_oculto(&mut cmd);
     let _ = cmd.output();
 }
-
-

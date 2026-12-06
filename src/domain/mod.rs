@@ -1,6 +1,8 @@
-use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+use base64::Engine as _;
+use rand::RngCore as _;
 
 pub mod config;
 pub mod models;
@@ -21,6 +23,16 @@ static CONTADOR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::ne
 pub fn novo_id(prefixo: &str) -> String {
     let n = CONTADOR.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     format!("{}-{}-{}", prefixo, agora_ms(), n)
+}
+
+/// Token aleatório para autenticar o servidor WebDAV local.
+pub fn novo_token_webdav() -> String {
+    let mut bytes = [0_u8; 32];
+    rand::rng().fill_bytes(&mut bytes);
+    format!(
+        "tok-{}",
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+    )
 }
 
 /// Formata bytes em formato humano (B, KB, MB, GB, TB).
@@ -62,19 +74,31 @@ pub fn eh_imagem(nome: &str) -> bool {
     icone_por_extensao(nome) == "IMG"
 }
 
-/// Normaliza um caminho virtual: garante `/` inicial, sem barras finais duplicadas.
+/// Normaliza caminho virtual em uma única passagem e limita `..` à raiz.
 pub fn normalizar_caminho_virtual(p: &str) -> String {
-    let mut s = p.replace('\\', "/");
-    while s.contains("//") {
-        s = s.replace("//", "/");
+    const LIMITE_CAMINHO_VIRTUAL: usize = 32 * 1024;
+    if p.len() > LIMITE_CAMINHO_VIRTUAL || p.chars().any(|caractere| caractere.is_control()) {
+        return "\0".to_string();
     }
-    if !s.starts_with('/') {
-        s = format!("/{s}");
+    let mut normalizado = String::with_capacity(p.len().min(LIMITE_CAMINHO_VIRTUAL) + 1);
+    normalizado.push('/');
+    for parte in p.split(|c| c == '/' || c == '\\') {
+        match parte {
+            "" | "." => continue,
+            ".." => {
+                if let Some(separador) = normalizado.rfind('/') {
+                    normalizado.truncate(separador.max(1));
+                }
+            }
+            _ => {
+                if normalizado.len() > 1 {
+                    normalizado.push('/');
+                }
+                normalizado.push_str(parte);
+            }
+        }
     }
-    if s.len() > 1 {
-        s = s.trim_end_matches('/').to_string();
-    }
-    s
+    normalizado
 }
 
 /// Pasta pai de um caminho virtual ("/a/b.txt" -> "/a"; "/a.txt" -> "/").
@@ -147,17 +171,4 @@ pub fn pasta_dados_padrao() -> PathBuf {
         }
     }
     PathBuf::from("EliDiskData")
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct LogLinha {
-    pub quando_ms: u64,
-    pub nivel: String, // info | ok | erro | sync
-    pub mensagem: String,
-}
-
-impl LogLinha {
-    pub fn novo(nivel: &str, mensagem: impl Into<String>) -> Self {
-        Self { quando_ms: agora_ms(), nivel: nivel.to_string(), mensagem: mensagem.into() }
-    }
 }

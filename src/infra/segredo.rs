@@ -56,8 +56,14 @@ pub fn proteger(texto: &str) -> Option<String> {
     #[cfg(windows)]
     {
         let mut entrada = texto.as_bytes().to_vec();
-        let blob_in = DataBlob { cb_data: entrada.len() as u32, pb_data: entrada.as_mut_ptr() };
-        let mut blob_out = DataBlob { cb_data: 0, pb_data: std::ptr::null_mut() };
+        let blob_in = DataBlob {
+            cb_data: entrada.len() as u32,
+            pb_data: entrada.as_mut_ptr(),
+        };
+        let mut blob_out = DataBlob {
+            cb_data: 0,
+            pb_data: std::ptr::null_mut(),
+        };
         let ok = unsafe {
             CryptProtectData(
                 &blob_in,
@@ -72,7 +78,8 @@ pub fn proteger(texto: &str) -> Option<String> {
         if ok == 0 || blob_out.pb_data.is_null() {
             return None;
         }
-        let bytes = unsafe { std::slice::from_raw_parts(blob_out.pb_data, blob_out.cb_data as usize) };
+        let bytes =
+            unsafe { std::slice::from_raw_parts(blob_out.pb_data, blob_out.cb_data as usize) };
         let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
         unsafe {
             LocalFree(blob_out.pb_data as *mut std::ffi::c_void);
@@ -95,8 +102,14 @@ pub fn revelar(b64: &str) -> Option<String> {
     #[cfg(windows)]
     {
         let mut entrada = bytes;
-        let blob_in = DataBlob { cb_data: entrada.len() as u32, pb_data: entrada.as_mut_ptr() };
-        let mut blob_out = DataBlob { cb_data: 0, pb_data: std::ptr::null_mut() };
+        let blob_in = DataBlob {
+            cb_data: entrada.len() as u32,
+            pb_data: entrada.as_mut_ptr(),
+        };
+        let mut blob_out = DataBlob {
+            cb_data: 0,
+            pb_data: std::ptr::null_mut(),
+        };
         let ok = unsafe {
             CryptUnprotectData(
                 &blob_in,
@@ -111,7 +124,8 @@ pub fn revelar(b64: &str) -> Option<String> {
         if ok == 0 || blob_out.pb_data.is_null() {
             return None;
         }
-        let saida = unsafe { std::slice::from_raw_parts(blob_out.pb_data, blob_out.cb_data as usize) };
+        let saida =
+            unsafe { std::slice::from_raw_parts(blob_out.pb_data, blob_out.cb_data as usize) };
         let texto = String::from_utf8(saida.to_vec()).ok();
         unsafe {
             LocalFree(blob_out.pb_data as *mut std::ffi::c_void);
@@ -155,6 +169,7 @@ fn revelar_campo(obj: &mut Value, campo: &str, cifrado: &str) {
 /// Substitui segredos por versões cifradas antes de gravar o config.json.
 pub fn cifrar_campos(config: &mut Value) {
     cifrar_campo(config, "api_hash", "apiHashEnc");
+    cifrar_campo(config, "token_webdav", "tokenWebdavEnc");
     for lista in ["contas", "bots"] {
         if let Some(arr) = config.get_mut(lista).and_then(Value::as_array_mut) {
             for item in arr {
@@ -171,6 +186,7 @@ pub fn cifrar_campos(config: &mut Value) {
 /// Restaura os segredos cifrados ao carregar o config.json.
 pub fn revelar_campos(config: &mut Value) {
     revelar_campo(config, "api_hash", "apiHashEnc");
+    revelar_campo(config, "token_webdav", "tokenWebdavEnc");
     for lista in ["contas", "bots"] {
         if let Some(arr) = config.get_mut(lista).and_then(Value::as_array_mut) {
             for item in arr {

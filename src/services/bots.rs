@@ -19,18 +19,23 @@ fn curl(args: &[&str]) -> Result<Value, String> {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
     }
-    let saida = cmd.output().map_err(|e| format!("curl não encontrado: {e}"))?;
+    let saida = cmd
+        .output()
+        .map_err(|e| format!("curl não encontrado: {e}"))?;
     let texto = String::from_utf8_lossy(&saida.stdout).to_string();
     let erro = String::from_utf8_lossy(&saida.stderr).to_string();
     if texto.trim().is_empty() {
         return Err(if erro.trim().is_empty() {
-            format!("A Bot API não respondeu (código {:?}).", saida.status.code())
+            format!(
+                "A Bot API não respondeu (código {:?}).",
+                saida.status.code()
+            )
         } else {
             erro.trim().to_string()
         });
     }
-    let v: Value = serde_json::from_str(&texto)
-        .map_err(|e| format!("Resposta inválida da Bot API: {e}"))?;
+    let v: Value =
+        serde_json::from_str(&texto).map_err(|e| format!("Resposta inválida da Bot API: {e}"))?;
     if v.get("ok").and_then(Value::as_bool) == Some(false) {
         let desc = v
             .get("description")
@@ -42,7 +47,11 @@ fn curl(args: &[&str]) -> Result<Value, String> {
 }
 
 fn url(bot: &BotConfig, metodo: &str) -> String {
-    format!("https://api.telegram.org/bot{}/{}", bot.token.trim(), metodo)
+    format!(
+        "https://api.telegram.org/bot{}/{}",
+        bot.token.trim(),
+        metodo
+    )
 }
 
 /// Valida o token e devolve os dados do bot (getMe).
@@ -59,7 +68,15 @@ pub fn enviar(bot: &BotConfig, chat: &str, texto: &str) -> Result<Value, String>
     }
     let u = url(bot, "sendMessage");
     let corpo = json!({ "chat_id": chat.trim(), "text": texto }).to_string();
-    let v = curl(&["-X", "POST", "-H", "Content-Type: application/json", "-d", &corpo, &u])?;
+    let v = curl(&[
+        "-X",
+        "POST",
+        "-H",
+        "Content-Type: application/json",
+        "-d",
+        &corpo,
+        &u,
+    ])?;
     Ok(v.get("result").cloned().unwrap_or(Value::Null))
 }
 
@@ -81,15 +98,16 @@ pub fn sincronizar_comandos(bot: &BotConfig) -> Result<usize, String> {
         .collect();
     let u = url(bot, "setMyCommands");
     let corpo = json!({ "commands": comandos }).to_string();
-    curl(&["-X", "POST", "-H", "Content-Type: application/json", "-d", &corpo, &u])?;
+    curl(&[
+        "-X",
+        "POST",
+        "-H",
+        "Content-Type: application/json",
+        "-d",
+        &corpo,
+        &u,
+    ])?;
     Ok(comandos.len())
-}
-
-/// Lê atualizações recentes (getUpdates) — útil para testar o bot.
-pub fn atualizacoes(bot: &BotConfig) -> Result<Value, String> {
-    let u = url(bot, "getUpdates?timeout=0&limit=20");
-    let v = curl(&[&u])?;
-    Ok(v.get("result").cloned().unwrap_or_else(|| json!([])))
 }
 
 /// Token mascarado para exibir na UI sem vazar o segredo.

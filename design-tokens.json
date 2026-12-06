@@ -1,0 +1,46 @@
+{
+  "$schema": "https://design-tokens.github.io/community-group/format/",
+  "name": "Eli shared UI",
+  "application": "Eli apps",
+  "version": 1,
+  "reference": "Console desktop da captura do EliSSH fornecida pelo usuário",
+  "color": {
+    "canvas": { "$value": "#080d17", "$type": "color" },
+    "panel": { "$value": "#101a2b", "$type": "color" },
+    "panelRaised": { "$value": "#15233a", "$type": "color" },
+    "border": { "$value": "#203552", "$type": "color" },
+    "text": { "$value": "#e6efff", "$type": "color" },
+    "textMuted": { "$value": "#8da4c7", "$type": "color" },
+    "textSubtle": { "$value": "#8298bb", "$type": "color" },
+    "eliGreen": { "$value": "#18d6a0", "$type": "color" },
+    "eliCyan": { "$value": "#40c9d6", "$type": "color" },
+    "info": { "$value": "#40c9d6", "$type": "color" },
+    "warning": { "$value": "#f2ca67", "$type": "color" },
+    "danger": { "$value": "#ff687c", "$type": "color" }
+  },
+  "space": {
+    "1": { "$value": "4px", "$type": "dimension" },
+    "2": { "$value": "8px", "$type": "dimension" },
+    "3": { "$value": "12px", "$type": "dimension" },
+    "4": { "$value": "16px", "$type": "dimension" },
+    "5": { "$value": "24px", "$type": "dimension" }
+  },
+  "radius": {
+    "small": { "$value": "8px", "$type": "dimension" },
+    "medium": { "$value": "10px", "$type": "dimension" },
+    "large": { "$value": "14px", "$type": "dimension" },
+    "extraLarge": { "$value": "18px", "$type": "dimension" }
+  },
+  "typography": {
+    "body": { "$value": "Segoe UI Variable Text, Segoe UI, system-ui, sans-serif", "$type": "fontFamily" },
+    "technical": { "$value": "ui-monospace, Consolas, monospace", "$type": "fontFamily" },
+    "labelTracking": { "$value": "0.09em", "$type": "letterSpacing" }
+  },
+  "layout": {
+    "topbarHeight": { "$value": "62px", "$type": "dimension" },
+    "railWidth": { "$value": "54px", "$type": "dimension" },
+    "contextWidth": { "$value": "286px", "$type": "dimension" },
+    "statusbarHeight": { "$value": "30px", "$type": "dimension" },
+    "contextBreakpoint": { "$value": "1180px", "$type": "dimension" }
+  }
+}

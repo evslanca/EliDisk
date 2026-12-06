@@ -1,53 +1,68 @@
 # Arquitetura do EliDisk
 
-```
-┌────────────────────────────── UI (egui/eframe) ──────────────────────────────┐
-│ login · dashboard · explorador · sincronização · lixeira · config · logs    │
-│ widgets (tema, cartões, selos, toasts)                                      │
-└───────────────┬───────────────────────────────┬──────────────────────────────┘
-                │ ações                          │ estado/arquivos
-┌───────────────▼───────────────┐   ┌────────────▼─────────────────────────────┐
-│ services                      │   │ infra/store (IndexStore)                 │
-│ ├ telegram.rs  trait+mock     │   │ ├ index.json (metadados)                 │
-│ ├ webdav.rs    servidor local │◄──┤ └ storage/<id>.bin (blobs)               │
-│ ├ mount.rs     rclone/net use │   │                                          │
-│ └ sync.rs      backup/mudanças│   └──────────────────────────────────────────┘
-└───────────────┬───────────────┘
-                │ spawn(processo externo)
-        rclone mount :webdav: X:  ──►  WinFsp ──► Explorador do Windows
+```text
+┌────────────────── Desktop: winit + wry / WebView2 ───────────────────┐
+│ HTML · CSS · JS (src/ui)                                              │
+│ Eli shell · explorador · player · ferramentas                        │
+└──────────────────────────────┬───────────────────────────────────────┘
+                               │ IPC JSON
+┌──────────────────────────────▼───────────────────────────────────────┐
+│ app.rs — comandos, estado, ações e coordenação                       │
+└──────────────┬────────────────────────┬─────────────────────────────┘
+               │                        │
+┌──────────────▼─────────────┐  ┌───────▼─────────────────────────────┐
+│ services                    │  │ infra/store — IndexStore           │
+│ Telegram · WebDAV · rclone  │  │ index.json + storage/<id>.bin       │
+│ sync · bots · montagem      │  │ lixeira e caminhos virtuais         │
+└─────────────────────────────┘  └─────────────────────────────────────┘
 ```
 
 ## Camadas
 
-- **domain/** — tipos puros (`Arquivo`, `Pasta`, `PastaSync`, `Config`),
-  utilidades de caminho virtual (`/Fotos/2026/a.jpg`), tamanho humano, datas.
-  Não conhece UI nem rede.
-- **infra/** — persistência: índice JSON + blobs em `storage/`, hash simples
-  FNV-1a para detectar mudanças, lixeira (soft-delete) e estatísticas.
-- **services/** — efeitos colaterais, cada um com responsabilidade única:
-  - `telegram.rs`: fronteira MTProto (`TelegramService`) + `TelegramMock`.
-  - `webdav.rs`: servidor HTTP próprio (std TcpListener + threads) com
-    OPTIONS/PROPFIND/GET/HEAD/PUT/DELETE/MKCOL/MOVE e Bearer token.
-  - `mount.rs`: detecção WinFsp/rclone, `rclone mount` ou `net use`,
-    processo filho encerrado no desmontar e na saída do app.
-  - `sync.rs`: listar locais, comparar com o índice (hash+tamanho),
-    importar novos/alterados.
-- **ui/** — uma tela por arquivo; `mod.rs` concentra estado (`EliApp`) e as
-  ações (montar, sincronizar, sair), para a UI só desenhar e disparar.
+- **domain/** — tipos (`Arquivo`, `Pasta`, `Config`) e utilidades de caminho,
+  data e tamanho. Não conhece a interface nem a rede.
+- **infra/** — índice JSON, blobs em `storage/`, hash FNV-1a e lixeira.
+- **services/** — Telegram, montagem, sincronização, rclone, WebDAV, bots,
+  clonagem, diagnóstico e transferência.
+- **app.rs** — recebe comandos IPC, mantém o estado da sessão e liga serviços
+  ao índice.
+- **ui/** — HTML, design system, CSS, JavaScript, player e ponte IPC. `mod.rs`
+  embute os ativos no executável para não depender de arquivos externos.
 
-## Fluxo principal
+## Fluxo de montagem
 
-1. Login (código/2FA/QR) → `TelegramService::Conectado`
-2. Usuário envia arquivos / sincroniza pastas → índice + storage preparados
-3. **Montar** → sobe o WebDAV local (porta efêmera) → rclone monta
-   `:webdav:` na letra com WinFsp (cache configurável), ou `net use`
-4. Leitura/escrita pela letra batem no WebDAV, que lê/grava no índice+storage
-   (no adapter real, o storage passa a ser mídia nas conversas do Telegram)
+1. Login → adapter Telegram real ou mock.
+2. Importação/sincronização → `IndexStore` e blobs locais.
+3. Montagem → servidor WebDAV em `127.0.0.1` e `rclone mount`, com WinFsp;
+   o modo nativo do Windows permanece como fallback.
+4. O Explorador do Windows lê e grava pela unidade montada.
 
-## Decisões
+## Recursos e limites
 
-- **egui/eframe** (Rust puro, sem webview): build simples, UI responsiva.
-- **Sem dependências nativas pesadas** (sem rusqlite/chrono): JSON + std.
-- **Trait de Telegram**: o mock mantém o app inteiro usável/testável sem
-  credenciais; o adapter Grammers pluga sem tocar UI/serviços (ver
-  `TELEGRAM-REAL.md`).
+- O WebDAV usa 8 workers fixos e uma fila limitada a 64 conexões. Conexões
+  acima da capacidade recebem `503`; cabeçalhos e corpos de metadados também
+  têm limites explícitos.
+- O token do WebDAV é aleatório e fica cifrado com DPAPI no `config.json`; o
+  estado enviado à interface expõe apenas a porta local.
+- O player recebe uma URL de leitura limitada a um arquivo, renovada nas
+  requisições de mídia, expirada após uma hora sem requisições e revogada ao
+  fechar. O servidor atende `Range` em blocos, sem criar um `Blob` com o arquivo
+  inteiro. Há no máximo 32 concessões; CORS é aplicado somente a essas URLs.
+- `PUT` grava o corpo em um arquivo temporário em blocos de 64 KiB, sem
+  reservar a memória do processo proporcional ao tamanho do upload. O limite
+  por pedido é 128 GiB. O temporário é removido em sucesso, falha ou parada.
+- As prévias rápidas leem apenas extensões de imagem conhecidas ou formatos de
+  texto permitidos, com limite de 16 MiB para imagem e 1 MiB para texto.
+- O histórico de desfazer é em memória, limitado a 32 ações reversíveis. Ações
+  com substituição de destino e exclusão permanente não entram no histórico.
+
+## Interface e identidade
+
+- `src/ui/design-system.css`: tokens e componentes globais.
+- `src/ui/style.css`: shell do EliDisk, layout e componentes específicos.
+- `src/ui/logo.svg`: marca vetorial Eli.
+- `scripts/generate_icon.py`: rasteriza o ícone de bandeja/executável com
+  Python padrão, sem bibliotecas externas.
+- `DESIGN.md`, `design-tokens.json`, `design-preview.html` e
+  `docs/ROLLOUT_DESIGN_SYSTEM_ELI.md`: contrato compartilhado e plano para os
+  outros apps Eli.

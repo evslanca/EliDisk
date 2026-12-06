@@ -15,7 +15,11 @@ let arqSort = { col: 'nome', dir: 'asc' }; // col: 'nome' | 'tamanho' | 'data' |
 const memoriaLocal = {};
 const lsGet = (k) => { try { return localStorage.getItem(k); } catch (e) { return memoriaLocal[k] ?? null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { memoriaLocal[k] = v; } };
-const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+let workspaceArquivosSalvo = {};
+try { workspaceArquivosSalvo = JSON.parse(lsGet('elidisk.arquivos.workspace') || '{}') || {}; } catch (e) {}
+if (['nome', 'tamanho', 'data', 'tags'].includes(workspaceArquivosSalvo.sort?.col)
+  && ['asc', 'desc'].includes(workspaceArquivosSalvo.sort?.dir)) arqSort = workspaceArquivosSalvo.sort;
+const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
 const fmt = (b) => {
   if (!b) return '0 B';
@@ -28,27 +32,99 @@ const quando = (t) => (t ? new Date(t).toLocaleString('pt-BR', { dateStyle: 'sho
 
 // ---------- Estado vazio unificado ----------
 const ICONES_VAZIO = {
-  arquivos: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2.2h7.5A2.5 2.5 0 0 1 21 9.7v7.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5Z"/></svg>',
-  pastas: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2.2h7.5A2.5 2.5 0 0 1 21 9.7v7.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5Z"/><path d="M12 11v5M9.5 13.5h5"/></svg>',
-  contas: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
-  transferencias: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M20 16v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3"/></svg>',
-  bots: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M12 4v4M8 14h8M8 18h8"/></svg>',
-  drives: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="6.5" width="19" height="11" rx="2.5"/><path d="M6 12h.01M9.5 12h.01"/><path d="M15 12h4.5"/></svg>',
-  notificacoes: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>',
-  padrao: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/></svg>'
+  arquivos: '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2.2h7.5A2.5 2.5 0 0 1 21 9.7v7.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5Z"/></svg>',
+  pastas: '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2.2h7.5A2.5 2.5 0 0 1 21 9.7v7.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5Z"/><path d="M12 11v5M9.5 13.5h5"/></svg>',
+  contas: '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
+  transferencias: '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M20 16v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3"/></svg>',
+  bots: '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M12 4v4M8 14h8M8 18h8"/></svg>',
+  drives: '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="6.5" width="19" height="11" rx="2.5"/><path d="M6 12h.01M9.5 12h.01"/><path d="M15 12h4.5"/></svg>',
+  notificacoes: '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>',
+  padrao: '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/></svg>'
 };
 function renderVazioEstado(tipo, titulo, descricao, acaoPrimaria, semBorda) {
   const ico = ICONES_VAZIO[tipo] || ICONES_VAZIO.padrao;
   const classe = semBorda ? 'vazioEstado sem-borda' : 'vazioEstado';
-  let html = `<div class="${classe}"><div class="vazioIco">${ico}</div>`;
-  if (titulo) html += `<div class="vazioTitulo">${titulo}</div>`;
-  if (descricao) html += `<div class="vazioDesc">${descricao}</div>`;
-  if (acaoPrimaria) {
-    const acaoHtml = (acaoPrimaria instanceof HTMLElement) ? acaoPrimaria.outerHTML : acaoPrimaria;
-    html += `<div class="acoes">${acaoHtml}</div>`;
+  const estadoVazio = document.createElement('div');
+  estadoVazio.className = classe;
+  const icone = document.createElement('div');
+  icone.className = 'vazioIco';
+  icone.setAttribute('aria-hidden', 'true');
+  icone.innerHTML = ico;
+  estadoVazio.appendChild(icone);
+  if (titulo) {
+    const tituloEl = document.createElement('div');
+    tituloEl.className = 'vazioTitulo';
+    tituloEl.textContent = titulo;
+    estadoVazio.appendChild(tituloEl);
   }
-  html += '</div>';
-  return html;
+  if (descricao) {
+    const descricaoEl = document.createElement('div');
+    descricaoEl.className = 'vazioDesc';
+    descricaoEl.textContent = descricao;
+    estadoVazio.appendChild(descricaoEl);
+  }
+  if (acaoPrimaria) {
+    const acoes = document.createElement('div');
+    acoes.className = 'acoes';
+    if (acaoPrimaria instanceof HTMLElement) acoes.appendChild(acaoPrimaria);
+    else acoes.textContent = String(acaoPrimaria);
+    estadoVazio.appendChild(acoes);
+  }
+  return estadoVazio;
+}
+
+function atualizarEstadoAbas(seletor, chave, selecionada) {
+  document.querySelectorAll(seletor).forEach((tab) => {
+    const ativa = tab.dataset[chave] === selecionada;
+    tab.classList.toggle('ativo', ativa);
+    tab.setAttribute('aria-selected', String(ativa));
+    tab.tabIndex = ativa ? 0 : -1;
+  });
+}
+
+function configurarNavegacaoAbas(lista, seletor, selecionar) {
+  if (!lista) return;
+  lista.addEventListener('keydown', (e) => {
+    const abas = [...lista.querySelectorAll(seletor)];
+    const atual = abas.indexOf(e.target.closest('[role="tab"]'));
+    if (atual < 0) return;
+    let proximo = atual;
+    if (e.key === 'ArrowRight') proximo = (atual + 1) % abas.length;
+    else if (e.key === 'ArrowLeft') proximo = (atual + abas.length - 1) % abas.length;
+    else if (e.key === 'Home') proximo = 0;
+    else if (e.key === 'End') proximo = abas.length - 1;
+    else return;
+    e.preventDefault();
+    selecionar(abas[proximo]);
+    abas[proximo].focus();
+  });
+}
+
+function elementosFocaveis(conteiner) {
+  return [...conteiner.querySelectorAll(
+    'a[href], button:not(:disabled), input:not([type="hidden"]):not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"]), [contenteditable="true"]'
+  )].filter((el) => el.getClientRects().length > 0);
+}
+
+function manterFocoNoConteiner(e, conteiner) {
+  if (e.key !== 'Tab') return;
+  const focaveis = elementosFocaveis(conteiner);
+  if (!focaveis.length) {
+    e.preventDefault();
+    conteiner.focus();
+    return;
+  }
+  const primeiro = focaveis[0];
+  const ultimo = focaveis[focaveis.length - 1];
+  const focoAtual = document.activeElement;
+  const indiceAtual = focaveis.indexOf(focoAtual);
+  if (e.shiftKey && indiceAtual <= 0) {
+    e.preventDefault();
+    ultimo.focus();
+  } else if (!e.shiftKey && (indiceAtual < 0 || focoAtual === ultimo)) {
+    e.preventDefault();
+    primeiro.focus();
+  }
 }
 
 // ---------- notificações locais + toast do design system ----------
@@ -92,11 +168,17 @@ function toast(msg, tipo, opcoes) {
 async function chamarBruto(botao, fn, ...args) {
   if (botao) { botao.disabled = true; botao.classList.add('carregando'); }
   try {
+    if (!api || typeof api[fn] !== 'function') {
+      const erro = `A ação “${fn}” não está disponível nesta versão do aplicativo.`;
+      window.__logJs(erro);
+      return { ok: false, error: erro };
+    }
     const r = await api[fn](...args);
     if (!r || !r.ok) return { ok: false, error: (r && r.error) || 'Resposta inválida do aplicativo.' };
     return { ok: true, data: r.data === undefined ? true : r.data };
   } catch (e) {
-    return { ok: false, error: 'Falha ao chamar o aplicativo: ' + e };
+    window.__logJs(`Falha ao chamar ${fn}: ${e?.message || e}`);
+    return { ok: false, error: `Não foi possível concluir a ação “${fn}”. Tente novamente.` };
   } finally {
     if (botao) { botao.disabled = false; botao.classList.remove('carregando'); }
   }
@@ -126,7 +208,10 @@ function fecharJanela(valor) {
   $('janelaFundo').classList.add('oculto');
   $('janelaRodape').innerHTML = '';
   $('janelaCampoWrap').classList.add('oculto');
-  try { est.invoker && est.invoker.focus && est.invoker.focus(); } catch (e) {}
+  try {
+    if (est.invoker?.isConnected && est.invoker.getClientRects().length) est.invoker.focus();
+    else $('main')?.focus();
+  } catch (e) {}
   est.resolve(valor);
 }
 function abrirJanela(opts) {
@@ -179,7 +264,11 @@ function abrirJanela(opts) {
     };
     input.oninput = validarAgora;
     input.onkeydown = (e) => { if (e.key === 'Enter' && botaoConfirmar && !botaoConfirmar.disabled) botaoConfirmar.click(); };
-    const tecla = (e) => { if (e.key === 'Escape') { e.preventDefault(); fecharJanela(null); } };
+    const janela = fundo.querySelector('[role="dialog"]');
+    const tecla = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); fecharJanela(null); return; }
+      manterFocoNoConteiner(e, janela);
+    };
     janelaEstado = { resolve, tecla, invoker: document.activeElement };
     document.addEventListener('keydown', tecla, true);
     // Use addEventListener with stored handlers for proper cleanup
@@ -193,7 +282,12 @@ function abrirJanela(opts) {
     }
     fundo.classList.remove('oculto');
     validarAgora();
-    setTimeout(() => { if (campo) { input.focus(); input.select(); } else if (botaoConfirmar) botaoConfirmar.focus(); }, 30);
+    setTimeout(() => {
+      if (janelaEstado?.resolve !== resolve) return;
+      if (campo) { input.focus(); input.select(); }
+      else if (botaoConfirmar) botaoConfirmar.focus();
+      else janela.focus();
+    }, 30);
   });
 }
 async function confirmar(opts) {
@@ -253,47 +347,79 @@ async function janelaConflito(nomes, destino) {
 let sbAmostras = [];
 let sbUltimoTotal = -1;
 let sbUltimoTs = Date.now();
+function definirTextoSeMudou(elemento, texto) {
+  if (elemento && elemento.textContent !== texto) elemento.textContent = texto;
+}
+
+function atualizarChipStatus(id, texto, estado) {
+  const chip = $(id);
+  if (!chip) return;
+  const rotulo = chip.querySelector('.sbChipTxt');
+  definirTextoSeMudou(rotulo, texto);
+  for (const classe of ['on', 'off', 'warn']) {
+    if (chip.classList.contains(classe) !== (estado === classe)) chip.classList.toggle(classe, estado === classe);
+  }
+  if (chip.getAttribute('aria-label') !== texto) chip.setAttribute('aria-label', texto);
+  if (chip.title !== texto) chip.title = texto;
+}
+
 function renderStatusBar(s) {
   const led = $('sbLed');
   if (!led) return;
   const rot = { desconectado: 'Desconectado', 'aguardando-qr': 'Aguardando QR', 'aguardando-codigo': 'Aguardando código', 'aguardando-senha': 'Aguardando 2FA', reconectando: 'Reconectando…', conectado: 'Conectado', montado: 'Unidade montada' };
-  $('sbStatus').textContent = rot[s.status] || s.status;
+  definirTextoSeMudou($('sbStatus'), rot[s.status] || s.status);
 
   // LED de status
   const isReal = s.user && s.user.mtproto === true;
+  let classeLed;
   if (s.status === 'conectado' || s.status === 'montado') {
-    led.className = 'sbLed ' + (isReal ? 'verde' : 'amarelo');
+    classeLed = 'sbLed ' + (isReal ? 'verde' : 'amarelo');
   } else if (s.status === 'reconectando' || s.status === 'aguardando-qr' || s.status === 'aguardando-codigo' || s.status === 'aguardando-senha') {
-    led.className = 'sbLed amarelo';
+    classeLed = 'sbLed amarelo';
   } else {
-    led.className = 'sbLed cinza';
+    classeLed = 'sbLed cinza';
   }
+  if (led.className !== classeLed) led.className = classeLed;
 
   const ats = s.activity || [];
   const trs = s.transferencias || [];
   const trsRodando = trs.filter((t) => t.status === 'rodando');
   const enviando = trs.filter((t) => t.direcao === 'enviar' && t.status === 'rodando');
   const baixando = trs.filter((t) => t.direcao === 'receber' && t.status === 'rodando');
-  $('sbAtiv').textContent = trsRodando.length ? `${trsRodando.length} transferência(s)` : ats.length ? `${ats.length} atividade(s)` : s.sync && s.sync.rodando ? 'Sincronizando' : 'Ocioso';
+  definirTextoSeMudou($('sbAtiv'), trsRodando.length ? `${trsRodando.length} transferência(s)` : ats.length ? `${ats.length} atividade(s)` : s.sync && s.sync.rodando ? 'Sincronizando' : 'Ocioso');
 
   // Setas de tráfego
   const upEl = $('sbSetaUp');
   const downEl = $('sbSetaDown');
+  const upRate = $('sbSetaUpRate');
+  const downRate = $('sbSetaDownRate');
+  const upWrap = $('sbSetaUpWrap');
+  const downWrap = $('sbSetaDownWrap');
   const upTip = $('sbSetaUpTip');
   const downTip = $('sbSetaDownTip');
   if (upEl && downEl) {
-    const upVel = baixando.reduce((a, t) => a + (t.velocidadeBps || 0), 0);
-    const downVel = enviando.reduce((a, t) => a + (t.velocidadeBps || 0), 0);
+    const upVel = enviando.reduce((a, t) => a + (t.velocidadeBps || 0), 0);
+    const downVel = baixando.reduce((a, t) => a + (t.velocidadeBps || 0), 0);
+    const upTxt = `${fmt(upVel)}/s`;
+    const downTxt = `${fmt(downVel)}/s`;
     upEl.className = 'sbSeta up' + (upVel > 0 ? ' ativo' : '');
     downEl.className = 'sbSeta down' + (downVel > 0 ? ' ativo' : '');
-    if (upTip) upTip.textContent = `Download: ${fmt(upVel)}/s`;
-    if (downTip) downTip.textContent = `Upload: ${fmt(downVel)}/s`;
+    if (upWrap) upWrap.classList.toggle('ativo', upVel > 0);
+    if (downWrap) downWrap.classList.toggle('ativo', downVel > 0);
+    definirTextoSeMudou(upRate, upTxt);
+    definirTextoSeMudou(downRate, downTxt);
+    definirTextoSeMudou(upTip, `Upload: ${upTxt}`);
+    definirTextoSeMudou(downTip, `Download: ${downTxt}`);
+    if (upWrap) { upWrap.setAttribute('aria-label', `Upload: ${upTxt}`); upWrap.title = `Upload (saída): ${upTxt}`; }
+    if (downWrap) { downWrap.setAttribute('aria-label', `Download: ${downTxt}`); downWrap.title = `Download (entrada): ${downTxt}`; }
   }
 
-  $('sbWinfsp').textContent = 'WinFsp ' + (s.winfsp ? 'OK' : 'ausente');
-  $('sbRclone').textContent = 'rclone ' + (s.drive && s.drive.rcloneOk ? 'OK' : 'ausente');
-  $('sbMcp').textContent = 'MCP ' + (s.mcp && s.mcp.ativo ? 'ativo' : 'off');
-  $('sbVersao').textContent = s.versao ? 'v' + s.versao : '';
+  atualizarChipStatus('sbWinfsp', `WinFsp ${s.winfsp ? 'OK' : 'ausente'}`, s.winfsp ? 'on' : 'warn');
+  const rcloneOk = !!(s.drive && s.drive.rcloneOk);
+  atualizarChipStatus('sbRclone', `rclone ${rcloneOk ? 'OK' : 'ausente'}`, rcloneOk ? 'on' : 'warn');
+  const mcpAtivo = !!(s.mcp && s.mcp.ativo);
+  atualizarChipStatus('sbMcp', `MCP ${mcpAtivo ? 'ativo' : 'off'}`, mcpAtivo ? 'on' : '');
+  definirTextoSeMudou($('sbVersao'), s.versao ? 'v' + s.versao : '');
   const agora = Date.now();
   const total = trs.reduce((acc, t) => acc + (t.feito || 0), 0) + ats.reduce((acc, b) => acc + (b.done || 0), 0);
   if (sbUltimoTotal < 0) { sbUltimoTotal = total; sbUltimoTs = agora; return; }
@@ -320,8 +446,7 @@ function desenharSpark() {
     ctx.fillRect(i * 2, H - h, 1.5, h);
   });
   const ult = sbAmostras[sbAmostras.length - 1] || 0;
-  const el = $('sbTaxaTxt');
-  if (el) el.textContent = fmt(ult) + '/s';
+  definirTextoSeMudou($('sbTaxaTxt'), fmt(ult) + '/s');
 }
 let statusBarInterval = null;
 function iniciarStatusBarLoop() {
@@ -331,7 +456,18 @@ function iniciarStatusBarLoop() {
 function pararStatusBarLoop() {
   if (statusBarInterval) { clearInterval(statusBarInterval); statusBarInterval = null; }
 }
-iniciarStatusBarLoop();
+function sincronizarStatusBarLoop() {
+  if (document.visibilityState === 'visible') {
+    sbUltimoTotal = -1;
+    sbUltimoTs = Date.now();
+    if (estado) renderStatusBar(estado);
+    iniciarStatusBarLoop();
+  } else {
+    pararStatusBarLoop();
+  }
+}
+document.addEventListener('visibilitychange', sincronizarStatusBarLoop);
+sincronizarStatusBarLoop();
 
 const ACOES_PALETA = [
   { t: 'Montar unidade', d: 'Unidade', f: () => $('btMontar').click() },
@@ -395,7 +531,7 @@ async function abrirPaleta() {
   await prom;
 }
 document.addEventListener('keydown', (e) => {
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !janelaEstado) {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !janelaEstado && !notificacoesEstado && !$('midiaModal')) {
     e.preventDefault();
     abrirPaleta();
   }
@@ -444,6 +580,9 @@ const AJUDAS = {
     titulo: 'Atalhos de teclado',
     html: '<table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="text-align:left;border-bottom:1px solid var(--borda)"><th style="padding:6px 8px">Ação</th><th style="padding:6px 8px">Atalho</th></tr></thead><tbody>' +
       '<tr><td style="padding:6px 8px">Abrir paleta de comandos</td><td style="padding:6px 8px"><kbd>Ctrl</kbd>+<kbd>K</kbd></td></tr>' +
+      '<tr><td style="padding:6px 8px">Desfazer a última ação em Arquivos</td><td style="padding:6px 8px"><kbd>Ctrl</kbd>+<kbd>Z</kbd></td></tr>' +
+      '<tr><td style="padding:6px 8px">Abrir prévia do item selecionado</td><td style="padding:6px 8px"><kbd>Espaço</kbd></td></tr>' +
+      '<tr><td style="padding:6px 8px">Navegar entre prévias</td><td style="padding:6px 8px"><kbd>←</kbd> <kbd>→</kbd></td></tr>' +
       '<tr><td style="padding:6px 8px">Fechar modal / cancelar</td><td style="padding:6px 8px"><kbd>Esc</kbd></td></tr>' +
       '<tr><td style="padding:6px 8px">Buscar arquivos (na aba Arquivos)</td><td style="padding:6px 8px"><kbd>Enter</kbd> no campo</td></tr>' +
       '<tr><td style="padding:6px 8px">Copiar seleção</td><td style="padding:6px 8px"><kbd>Ctrl</kbd>+<kbd>C</kbd></td></tr>' +
@@ -573,17 +712,29 @@ document.addEventListener('click', (e) => {
 // Passe o mouse no "?" -> popover de ajuda do DS (sem precisar clicar).
 const ajudaPop = document.createElement('div');
 ajudaPop.className = 'ajudaPop oculto';
+ajudaPop.id = 'ajuda-contextual';
+ajudaPop.setAttribute('role', 'tooltip');
 ajudaPop.innerHTML = '<div class="ajudaPopTitulo"></div><div class="ajudaPopCorpo"></div>';
 document.body.appendChild(ajudaPop);
 let ajudaTimer = null;
 let ajudaHideTimer = null;
 let ajudaAtual = null;
+function limparDescricaoAjuda(btn) {
+  if (!btn) return;
+  const ids = (btn.getAttribute('aria-describedby') || '').split(/\s+/).filter((id) => id && id !== ajudaPop.id);
+  if (ids.length) btn.setAttribute('aria-describedby', ids.join(' '));
+  else btn.removeAttribute('aria-describedby');
+}
 function mostrarAjudaPop(btn) {
   if (janelaEstado) return; // modal aberto: popover nunca por cima dele
   const a = AJUDAS[btn.dataset.ajuda];
   if (!a) return;
+  if (ajudaAtual && ajudaAtual !== btn) limparDescricaoAjuda(ajudaAtual);
   ajudaPop.querySelector('.ajudaPopTitulo').textContent = a.titulo;
   ajudaPop.querySelector('.ajudaPopCorpo').innerHTML = a.html;
+  const ids = new Set((btn.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean));
+  ids.add(ajudaPop.id);
+  btn.setAttribute('aria-describedby', [...ids].join(' '));
   ajudaAtual = btn;
   ajudaPop.classList.remove('oculto');
   const r = btn.getBoundingClientRect();
@@ -597,6 +748,7 @@ function mostrarAjudaPop(btn) {
 }
 function esconderAjudaPop() {
   clearTimeout(ajudaTimer);
+  limparDescricaoAjuda(ajudaAtual);
   ajudaPop.classList.add('oculto');
   ajudaAtual = null;
 }
@@ -628,6 +780,11 @@ ajudaPop.addEventListener('mouseleave', agendarEsconderAjuda);
 document.addEventListener('focusin', (e) => {
   const b = e.target.closest && e.target.closest('[data-ajuda]');
   if (b) agendarAjuda(b);
+});
+document.addEventListener('focusout', (e) => {
+  const b = e.target.closest && e.target.closest('[data-ajuda]');
+  if (!b || (e.relatedTarget && b.contains(e.relatedTarget))) return;
+  agendarEsconderAjuda();
 });
 
 // ---------- avisos da bandeja (janelas do DS, nunca diálogos nativos) ----------
@@ -671,6 +828,7 @@ function renderSino() {
   badge.classList.toggle('oculto', n === 0);
 }
 let notifFiltro = 'todas';
+let notificacoesEstado = null;
 const AREA_ROTULO = { app: 'Aplicativo', telegram: 'Telegram', montagem: 'Montagem', sync: 'Sincronização', bots: 'Bots', drive: 'Google Drive', clone: 'Clonagem', mcp: 'MCP' };
 function renderNotificacoes() {
   const lista = $('listaNotificacoes');
@@ -682,7 +840,7 @@ function renderNotificacoes() {
   ].filter((a) => notifFiltro === 'todas' || a.nivel === notifFiltro)
    .sort((a, b) => b.quando - a.quando).slice(0, 60);
   lista.innerHTML = '';
-  if (!itens.length) { lista.innerHTML = renderVazioEstado('notificacoes', 'Nenhuma notificação', 'Todas as notificações aparecem aqui quando houver algo novo.'); return; }
+  if (!itens.length) { lista.replaceChildren(renderVazioEstado('notificacoes', 'Nenhuma notificação', 'Todas as notificações aparecem aqui quando houver algo novo.')); return; }
 
   // Agrupar por dia
   const grupos = new Map();
@@ -715,7 +873,7 @@ function renderNotificacoes() {
       b.querySelector('.notifIco').textContent = ico[a.nivel] || 'i';
       b.querySelector('.notifMsg').textContent = a.mensagem;
       b.querySelector('.notifMeta').textContent = `${AREA_ROTULO[a.area] || a.area || 'EliDisk'} · ${a.quando ? new Date(a.quando).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : ''}`;
-      b.onclick = () => { $('fundoNotificacoes').classList.add('oculto'); irParaAreaNotificacao(a.area); };
+      b.onclick = () => { fecharNotificacoes(false); irParaAreaNotificacao(a.area); $('main').focus(); };
       lista.appendChild(b);
     }
   }
@@ -726,9 +884,37 @@ function irParaAreaNotificacao(area) {
   const mapa = { montagem: 'unidade', sync: 'sync', telegram: 'unidade', app: 'registro' };
   irParaTela(mapa[area] || 'unidade');
 }
-$('btSino').onclick = () => { renderNotificacoes(); $('fundoNotificacoes').classList.remove('oculto'); };
-$('btFecharNotificacoes').onclick = () => $('fundoNotificacoes').classList.add('oculto');
-$('fundoNotificacoes').addEventListener('click', (e) => { if (e.target === $('fundoNotificacoes')) $('fundoNotificacoes').classList.add('oculto'); });
+function fecharNotificacoes(restaurarFoco = true) {
+  const est = notificacoesEstado;
+  notificacoesEstado = null;
+  if (est) document.removeEventListener('keydown', est.tecla, true);
+  $('fundoNotificacoes').classList.add('oculto');
+  $('btSino').setAttribute('aria-expanded', 'false');
+  $('btSino').setAttribute('aria-label', 'Abrir notificações');
+  if (!restaurarFoco) return;
+  const alvo = est?.invoker;
+  if (alvo?.isConnected && alvo.getClientRects().length) alvo.focus();
+  else $('btSino').focus();
+}
+function abrirNotificacoes() {
+  if (notificacoesEstado || janelaEstado || $('midiaModal')) return;
+  renderNotificacoes();
+  const fundo = $('fundoNotificacoes');
+  const painel = fundo.querySelector('[role="dialog"]');
+  const tecla = (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); fecharNotificacoes(); return; }
+    manterFocoNoConteiner(e, painel);
+  };
+  notificacoesEstado = { invoker: document.activeElement, tecla };
+  fundo.classList.remove('oculto');
+  $('btSino').setAttribute('aria-expanded', 'true');
+  $('btSino').setAttribute('aria-label', 'Fechar notificações');
+  document.addEventListener('keydown', tecla, true);
+  $('btFecharNotificacoes').focus();
+}
+$('btSino').onclick = abrirNotificacoes;
+$('btFecharNotificacoes').onclick = () => fecharNotificacoes();
+$('fundoNotificacoes').addEventListener('click', (e) => { if (e.target === $('fundoNotificacoes')) fecharNotificacoes(); });
 $('btMarcarLidas').onclick = () => {
   lsSet('elidisk.avisosVistos', String(Date.now()));
   notifsLocais.forEach((n) => (n.lida = true));
@@ -737,7 +923,11 @@ $('btMarcarLidas').onclick = () => {
 };
 document.querySelectorAll('#notifFiltros .chip').forEach((c) => c.addEventListener('click', () => {
   notifFiltro = c.dataset.nf;
-  document.querySelectorAll('#notifFiltros .chip').forEach((x) => x.classList.toggle('ativo', x === c));
+  document.querySelectorAll('#notifFiltros .chip').forEach((x) => {
+    const ativa = x === c;
+    x.classList.toggle('ativo', ativa);
+    x.setAttribute('aria-pressed', String(ativa));
+  });
   renderNotificacoes();
 }));
 
@@ -787,15 +977,22 @@ function mostrar(id) {
 // ---------- estado principal ----------
 function render(s) {
   estado = s;
+  const logado = s.status === 'conectado' || s.status === 'montado';
+  document.body.classList.toggle('loginMode', !logado);
   const vs = $('versaoSidebar');
   if (vs) vs.textContent = s.versao ? 'v' + s.versao : '';
   renderSino();
   renderAlertas(s);
-  renderStatusBar(s);
-  const logado = s.status === 'conectado' || s.status === 'montado';
+  if (document.visibilityState === 'visible') renderStatusBar(s);
   document.querySelector('nav').classList.toggle('oculto', !logado);
   $('usuario').innerHTML = s.user ? 'Conectado como<br><b></b>' : '';
   if (s.user) $('usuario').querySelector('b').textContent = s.user.name || s.user.phone;
+  $('contextStats').innerHTML = `${(s.stats?.files || 0).toLocaleString('pt-BR')} ARQUIVOS <i></i> ${(s.stats?.dirs || 0).toLocaleString('pt-BR')} PASTAS`;
+  $('contextDriveStatus').textContent = s.mounted ? 'UNIDADE MONTADA' : logado ? 'PRONTA PARA MONTAR' : 'AGUARDANDO LOGIN';
+  $('contextDriveLetter').textContent = s.mounted ? `Unidade ${s.mounted.letter}: · ${s.mounted.mode === 'rclone' ? 'modo completo' : 'modo nativo'}` : logado ? `Letra ${s.letter || 'X'}: · arquivos no Telegram` : 'Conecte sua conta do Telegram';
+  $('contextLed').classList.toggle('on', !!s.mounted);
+  $('topMontar').classList.toggle('montada', !!s.mounted);
+  $('topMontar').setAttribute('aria-label', s.mounted ? 'Abrir unidade EliDisk' : 'Montar unidade EliDisk');
 
   $('semChave').classList.toggle('oculto', !!s.hasApi);
   if (!logado) {
@@ -809,7 +1006,7 @@ function render(s) {
     $('passoTel').classList.toggle('oculto', !(inicio && aba === 'tel'));
     $('passoCod').classList.toggle('oculto', s.status !== 'aguardando-codigo');
     $('passoSenha').classList.toggle('oculto', s.status !== 'aguardando-senha');
-    document.querySelectorAll('.aba[data-aba]').forEach((x) => x.classList.toggle('ativo', x.dataset.aba === aba));
+    atualizarEstadoAbas('.aba[data-aba]', 'aba', aba);
     if (s.qr) { $('qrImg').src = s.qr.dataUrl; $('qrImg').classList.remove('semQr'); $('qrCarregando').classList.add('oculto'); }
     else { $('qrImg').src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'; $('qrImg').classList.add('semQr'); $('qrCarregando').classList.remove('oculto'); }
     if (s.hasApi && aba === 'qr' && s.status === 'desconectado' && !qrPedido) { qrPedido = true; api.qrIniciar(); }
@@ -854,6 +1051,8 @@ function render(s) {
   $('infoPrevias').textContent = s.previas ? `Em uso: ${fmt(s.previas.bytes)} (${s.previas.arquivos.toLocaleString('pt-BR')} prévias)` : '';
 
   const at = $('atividade');
+  const atividadeScrollTop = at.scrollTop;
+  const detalhesAbertos = new Set(Array.from(at.querySelectorAll('.transfItem.detalhado'), (item) => item.dataset.transferId));
   const internos = new Set();
   for (const j of (s.transferenciasContas || [])) {
     if (j.idDownload) internos.add(j.idDownload);
@@ -887,11 +1086,12 @@ function render(s) {
     if (!trs.some((t) => t.id === id)) transferenciasNotificadas.delete(id);
   }
   if (!trs.length && !ats.length) {
-    at.innerHTML = '<p class="vazio">Nenhuma transferência agora.</p>';
+    at.innerHTML = '<div class="transfVazio"><svg class="transfVazioIco" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4v13"/><path d="m4 13 4 4 4-4"/><path d="M16 20V7"/><path d="m12 11 4-4 4 4"/></svg><span><b>Fila de transferências vazia</b><small>Envios e recebimentos ativos aparecem aqui.</small></span><span class="transfFilaBadge">Pronta</span></div>';
   } else {
     at.innerHTML = '';
     for (const t of trs) {
       const pct = t.total ? Math.min(100, (t.feito / t.total) * 100) : t.status === 'concluida' ? 100 : 0;
+      const direcaoEnviar = t.direcao === 'enviar';
       // Calcula ETA
       let etaTxt = '';
       if (t.status === 'rodando' && t.velocidadeBps && t.total > t.feito) {
@@ -899,57 +1099,69 @@ function render(s) {
         const m = Math.floor(seg / 60);
         const s = seg % 60;
         etaTxt = m > 0 ? `${m}min ${s}s` : `${s}s`;
-      } else if (t.status === 'concluida') {
-        etaTxt = 'Concluído';
-      } else if (t.status === 'cancelada') {
-        etaTxt = 'Cancelado';
-      } else if (t.status === 'erro') {
-        etaTxt = 'Erro';
       }
 
       const el = document.createElement('div');
       const isPaused = t.status === 'pausada' || t.mensagem?.includes('pausad');
-      const statusClass = isPaused ? 'pausada' : (t.status || 'rodando');
+      const statusClass = isPaused ? 'pausada' : (['rodando', 'concluida', 'cancelada', 'erro'].includes(t.status) ? t.status : 'rodando');
+      const statusLabel = isPaused ? 'Pausada' : ({ rodando: 'Em andamento', concluida: 'Concluída', cancelada: 'Cancelada', erro: 'Falhou' }[statusClass] || 'Aguardando');
       el.className = 'transfItem st-' + statusClass + (isPaused ? ' transfPaused' : '');
       el.dataset.transferId = t.id;
 
       // Progresso de chunk/parte se disponível
-      const chunkInfo = (t.chunkAtual && t.chunkTotal) ? `<span class="transfDetalheItem"><span class="transfDetalheLabel">Parte:</span> ${t.chunkAtual} / ${t.chunkTotal}</span>` : '';
-      const arquivoAtual = t.arquivoAtual && t.arquivoAtual !== t.nome ? `<span class="transfDetalheItem"><span class="transfDetalheLabel">Arquivo:</span> ${t.arquivoAtual}</span>` : '';
-      const velocidade = t.velocidadeBps ? `<span class="transfSpeedIndicator"><span class="dot"></span> ${fmt(t.velocidadeBps)}/s</span>` : '';
+      const chunkInfo = (t.chunkAtual && t.chunkTotal) ? `<span class="transfDetalheItem"><span class="transfDetalheLabel">Parte:</span> ${esc(t.chunkAtual)} / ${esc(t.chunkTotal)}</span>` : '';
+      const arquivoAtual = t.arquivoAtual && t.arquivoAtual !== t.nome ? `<span class="transfDetalheItem"><span class="transfDetalheLabel">Arquivo:</span> ${esc(t.arquivoAtual)}</span>` : '';
+      const velocidade = t.velocidadeBps ? `<span class="transfSpeedIndicator ${direcaoEnviar ? 'upload' : 'download'}"><span class="dot"></span> ${fmt(t.velocidadeBps)}/s</span>` : '';
+      const eta = etaTxt ? `<span class="transfEta" title="Tempo estimado">~ ${etaTxt}</span>` : '';
+      const volume = t.total ? `${fmt(t.feito || 0)} / ${fmt(t.total)}` : `${fmt(t.feito || 0)} transferidos`;
+      const direcaoIcone = direcaoEnviar
+        ? '<svg aria-hidden="true" focusable="false" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>'
+        : '<svg aria-hidden="true" focusable="false" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="m5 12 7 7 7-7"/></svg>';
 
       el.innerHTML = `
         <span class="transfTipo ${t.direcao === 'enviar' ? 'enviando' : 'baixando'}">
-          ${t.direcao === 'enviar' ? '↑ Enviando' : '↓ Baixando'}
+          ${direcaoIcone}<span>${direcaoEnviar ? 'Saída' : 'Entrada'}</span>
         </span>
-        <span class="transfNome" title="${t.caminhoVirtual || t.nome}">
-          ${t.nome}
-          <span class="transfExpandir" title="Expandir detalhes">▼</span>
-        </span>
+        <div class="transfNome" title="${esc(t.caminhoVirtual || t.nome)}">
+          <span class="transfNomeTexto">${esc(t.nome)}</span>
+          <button type="button" class="btn ico ghost transfExpandir" aria-expanded="false" aria-label="Mostrar detalhes da transferência" title="Mostrar detalhes">
+            <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+        </div>
         <div class="transfMeta">
-          <div class="transfBarra"><div class="transfBarraFill" style="width:${pct.toFixed(1)}%"></div></div>
+          <div class="transfBarra" role="progressbar" aria-label="Progresso da transferência" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}" aria-valuetext="${Math.round(pct)}% concluído"><div class="transfBarraFill" style="width:${pct.toFixed(1)}%"></div></div>
           <div class="transfMetaLinha">
-            <span class="transfVelocidade">${fmt(t.feito || 0)} / ${fmt(t.total || 0)}</span>
-            <span class="transfEta">${etaTxt}</span>
+            <span class="transfVolume"><strong>${Math.round(pct)}%</strong> ${volume}</span>
+            <span class="transfEstado ${statusClass}">${statusLabel}</span>
+            ${eta}
             ${velocidade}
           </div>
         </div>
         <div class="transfAcoes"></div>
-        <div class="transfDetalhe" style="display:none">
+        <div class="transfDetalhe" hidden>
           ${chunkInfo}
           ${arquivoAtual}
-          <span class="transfDetalheItem"><span class="transfDetalheLabel">ID:</span> ${t.id.slice(0,12)}…</span>
+          <span class="transfDetalheItem"><span class="transfDetalheLabel">ID:</span> ${esc(t.id.slice(0,12))}…</span>
           <span class="transfDetalheItem"><span class="transfDetalheLabel">Iniciado:</span> ${t.iniciado_ms ? new Date(t.iniciado_ms).toLocaleTimeString('pt-BR') : '—'}</span>
         </div>
       `;
 
-      // Toggle detalhes ao clicar no nome/expandir
+      // Detalhes usam um botão real para funcionar com teclado e leitor de tela.
       const expandir = el.querySelector('.transfExpandir');
       const detalhe = el.querySelector('.transfDetalhe');
-      expandir.onclick = (e) => {
-        e.stopPropagation();
-        const aberto = detalhe.style.display !== 'none';
-        detalhe.style.display = aberto ? 'none' : 'flex';
+      if (detalhesAbertos.has(t.id)) {
+        expandir.setAttribute('aria-expanded', 'true');
+        expandir.setAttribute('aria-label', 'Ocultar detalhes da transferência');
+        expandir.title = 'Ocultar detalhes';
+        detalhe.hidden = false;
+        el.classList.add('detalhado');
+      }
+      expandir.onclick = () => {
+        const aberto = expandir.getAttribute('aria-expanded') === 'true';
+        expandir.setAttribute('aria-expanded', String(!aberto));
+        expandir.setAttribute('aria-label', `${aberto ? 'Mostrar' : 'Ocultar'} detalhes da transferência`);
+        expandir.title = aberto ? 'Mostrar detalhes' : 'Ocultar detalhes';
+        detalhe.hidden = aberto;
         el.classList.toggle('detalhado', !aberto);
       };
 
@@ -958,7 +1170,7 @@ function render(s) {
       const acoesMini = document.createElement('div');
       acoesMini.className = 'transfAcoesMini';
       if (t.status === 'rodando' || isPaused) {
-        acoesMini.appendChild(criarBtn('', 'ico', () => cancelarTransferencia(t.id), 'Cancelar', 'delete'));
+        acoesMini.appendChild(criarBtn('', 'ghost ico', () => cancelarTransferencia(t.id), 'Cancelar transferência', 'cancel'));
         acoesMini.appendChild(criarBtn('', isPaused ? 'prim ico' : 'ghost ico',
           () => isPaused ? retomarTransferencia(t) : pausarTransferencia(t.id),
           isPaused ? 'Retomar' : 'Pausar', isPaused ? 'play' : 'pause'));
@@ -991,6 +1203,7 @@ function render(s) {
       el.querySelector('.barra i').style.width = pct.toFixed(1) + '%';
       at.appendChild(el);
     }
+    at.scrollTop = atividadeScrollTop;
   }
   const log = $('log');
   if (telaAtual === 'registro' && !logFiltrado) {
@@ -1005,7 +1218,13 @@ function render(s) {
 // ---------- navegação ----------
 function irParaTela(t) {
   telaAtual = t;
-  document.querySelectorAll('.nav').forEach((x) => x.classList.toggle('ativo', x.dataset.tela === t));
+  selecionarAbaContexto(t === 'arquivos' ? 'arquivos' : 'conta');
+  document.querySelectorAll('.nav').forEach((x) => {
+    const ativa = x.dataset.tela === t;
+    x.classList.toggle('ativo', ativa);
+    if (ativa) x.setAttribute('aria-current', 'page');
+    else x.removeAttribute('aria-current');
+  });
   if (t === 'opcoes') carregarOpcoes();
   if (t === 'sync' && !conversas) carregarConversas();
   if (t === 'arquivos') carregarArquivos();
@@ -1015,6 +1234,31 @@ function irParaTela(t) {
   if (estado) render(estado);
 }
 document.querySelectorAll('.nav').forEach((b) => b.addEventListener('click', () => irParaTela(b.dataset.tela)));
+$('topArquivos').onclick = () => irParaTela('arquivos');
+$('topMontar').onclick = () => {
+  if (estado?.mounted) $('btAbrir')?.click();
+  else $('btMontar')?.click();
+};
+$('contextMontar').onclick = () => $('topMontar').click();
+$('contextImportar').onclick = () => $('btImportar').click();
+$('contextNovaPasta').onclick = () => $('btNovaPasta').click();
+$('contextRaiz').onclick = () => { selecionarAbaContexto('arquivos'); irParaTela('arquivos'); carregarArquivos({ pasta: '/', busca: '', categoria: '', favoritos: false, lixeira: false }); };
+$('contextFavoritos').onclick = () => { selecionarAbaContexto('arquivos'); irParaTela('arquivos'); carregarArquivos({ favoritos: true, lixeira: false, busca: '' }); };
+$('contextLixeira').onclick = () => { selecionarAbaContexto('arquivos'); irParaTela('arquivos'); carregarArquivos({ lixeira: true, favoritos: false, busca: '' }); };
+document.querySelectorAll('[data-context-screen]').forEach((b) => b.addEventListener('click', () => irParaTela(b.dataset.contextScreen)));
+
+function selecionarAbaContexto(qual) {
+  document.querySelectorAll('.contextTab').forEach((tab) => {
+    const ativa = tab.dataset.contextTab === qual;
+    tab.classList.toggle('ativo', ativa);
+    tab.setAttribute('aria-selected', String(ativa));
+    tab.tabIndex = ativa ? 0 : -1;
+  });
+  $('ctxPaneConta').classList.toggle('oculto', qual !== 'conta');
+  $('ctxPaneArquivos').classList.toggle('oculto', qual !== 'arquivos');
+}
+document.querySelectorAll('.contextTab').forEach((b) => b.addEventListener('click', () => selecionarAbaContexto(b.dataset.contextTab)));
+configurarNavegacaoAbas($('contextTabs'), '.contextTab', (tab) => selecionarAbaContexto(tab.dataset.contextTab));
 
 $('lnkSobre').onclick = (e) => { e.preventDefault(); abrirSobreModal(); };
 $('lnkTg').onclick = (e) => { e.preventDefault(); api.abrirLink('tg'); };
@@ -1038,13 +1282,17 @@ function normalizaTelefone(p) {
 
 const previa = () => { const v = $('tel').value.trim(); const n = normalizaTelefone(v); $('telPrevia').textContent = v ? (n ? 'O código vai para: ' + n : 'Número incompleto: digite DDD + número.') : ''; };
 $('tel').addEventListener('input', previa);
-document.querySelectorAll('.aba[data-aba]').forEach((b) => b.addEventListener('click', () => {
+document.querySelectorAll('.aba[data-aba]').forEach((b) => b.addEventListener('click', (e) => {
   aba = b.dataset.aba;
-  document.querySelectorAll('.aba[data-aba]').forEach((x) => x.classList.toggle('ativo', x === b));
-  if (aba === 'tel') { api.qrCancelar(); setTimeout(() => $('tel').focus(), 50); }
+  atualizarEstadoAbas('.aba[data-aba]', 'aba', aba);
+  if (aba === 'tel') {
+    api.qrCancelar();
+    if (e.detail > 0) setTimeout(() => $('tel').focus(), 50);
+  }
   else qrPedido = false;
   if (estado) render(estado);
 }));
+configurarNavegacaoAbas($('abas'), '.aba[data-aba]', (tab) => tab.click());
 api.aoErro((m) => { toast(m, true); qrPedido = aba === 'qr'; setTimeout(() => { qrPedido = false; if (estado) render(estado); }, 5000); });
 $('btCodigo').onclick = async () => {
   const r = await chamar($('btCodigo'), 'enviarCodigo', $('tel').value);
@@ -1167,7 +1415,7 @@ function desenharPastas(lista) {
   if (assin === pastasAssin) return;
   pastasAssin = assin;
   const el = $('listaPastas');
-  if (!lista.length) { el.innerHTML = renderVazioEstado('pastas', 'Nenhuma pasta', 'Crie uma pasta na unidade ou um canal privado no Telegram para começar a sincronizar.', criarBtn('Nova pasta', 'prim', () => { irParaTela('ferramentas'); mostrarFerramenta('contas'); $('btNovaPasta').click(); })); return; }
+  if (!lista.length) { el.replaceChildren(renderVazioEstado('pastas', 'Nenhuma pasta', 'Crie uma pasta na unidade ou um canal privado no Telegram para começar a sincronizar.', criarBtn('Nova pasta', 'prim', () => { irParaTela('ferramentas'); mostrarFerramenta('contas'); $('btNovaPasta').click(); }))); return; }
   el.innerHTML = '';
   for (const p of lista) {
     const row = document.createElement('div');
@@ -1190,7 +1438,7 @@ function desenharConversas() {
   const f = $('filtroConv').value.trim().toLowerCase();
   lista.innerHTML = '';
   const mostrar = conversas.filter((c) => !f || c.title.toLowerCase().includes(f));
-  if (!mostrar.length) { lista.innerHTML = renderVazioEstado('contas', f ? 'Nenhuma conversa encontrada' : 'Nenhuma conversa', f ? 'Tente outro termo de busca.' : 'Abra esta aba conectado para carregar suas conversas.'); return; }
+  if (!mostrar.length) { lista.replaceChildren(renderVazioEstado('contas', f ? 'Nenhuma conversa encontrada' : 'Nenhuma conversa', f ? 'Tente outro termo de busca.' : 'Abra esta aba conectado para carregar suas conversas.')); return; }
   for (const c of mostrar) {
     const el = document.createElement('label');
     el.className = 'conv';
@@ -1228,26 +1476,111 @@ $('btBuscar').onclick = async () => {
 // =====================================================================
 // ARQUIVOS
 // =====================================================================
-const arq = { pasta: '/', busca: '', categoria: '', favoritos: false, lixeira: false, clipboard: 0 };
+const arq = {
+  pasta: typeof workspaceArquivosSalvo.pasta === 'string' ? workspaceArquivosSalvo.pasta : '/',
+  busca: typeof workspaceArquivosSalvo.busca === 'string' ? workspaceArquivosSalvo.busca : '',
+  categoria: typeof workspaceArquivosSalvo.categoria === 'string' ? workspaceArquivosSalvo.categoria : '',
+  favoritos: workspaceArquivosSalvo.favoritos === true,
+  lixeira: workspaceArquivosSalvo.lixeira === true,
+  clipboard: 0,
+};
 let selecionados = new Set();
 let ultimaListagem = null;
 let arrastoInterno = null;
-let visaoGrade = lsGet('elidisk.visao') === 'grade';
+let visaoGrade = typeof workspaceArquivosSalvo.visaoGrade === 'boolean'
+  ? workspaceArquivosSalvo.visaoGrade
+  : lsGet('elidisk.visao') === 'grade';
+let revisaoArquivos = 0;
+let observadorLista = null;
+let ordemArquivosAtual = [];
+
+function salvarWorkspaceArquivos() {
+  const workspace = {
+    pasta: arq.pasta,
+    busca: arq.busca,
+    categoria: arq.categoria,
+    favoritos: arq.favoritos,
+    lixeira: arq.lixeira,
+    visaoGrade,
+    sort: arqSort,
+  };
+  workspaceArquivosSalvo = workspace;
+  lsSet('elidisk.arquivos.workspace', JSON.stringify(workspace));
+}
+
+function atualizarDesfazer(info) {
+  const botao = $('btDesfazer');
+  if (!botao) return;
+  const disponivel = !!info?.disponivel;
+  botao.disabled = !disponivel;
+  botao.title = disponivel ? `Desfazer: ${info.descricao || 'última ação'} (Ctrl+Z)` : 'Nada para desfazer';
+  botao.setAttribute('aria-label', botao.title);
+}
 
 async function carregarArquivos(extra) {
+  const revisao = ++revisaoArquivos;
+  if (observadorLista) { observadorLista.disconnect(); observadorLista = null; }
+  const focoAtual = document.activeElement;
+  const devolverFocoCategoria = !!focoAtual?.closest('#arqCategorias');
+  const devolverFocoSort = focoAtual?.closest('.tabelaHead') ? focoAtual.dataset.sort : null;
   if (extra && (('pasta' in extra && extra.pasta !== arq.pasta) || ('lixeira' in extra && extra.lixeira !== arq.lixeira) || ('busca' in extra && extra.busca !== arq.busca))) selecionados.clear();
   if (extra) Object.assign(arq, extra);
-  const r = await chamar(null, 'arquivosListar', {
+  $('arqBusca').value = arq.busca;
+  const tab = $('arqTabela');
+  tab.setAttribute('role', visaoGrade ? 'list' : 'table');
+  if (visaoGrade) tab.removeAttribute('aria-multiselectable');
+  else tab.setAttribute('aria-multiselectable', 'true');
+  tab.setAttribute('aria-busy', 'true');
+  $('arqResumo').textContent = 'Carregando arquivos…';
+  const resposta = await chamarBruto(null, 'arquivosListar', {
     pasta: arq.pasta, busca: arq.busca, categoria: arq.categoria,
     favoritos: arq.favoritos, lixeira: arq.lixeira,
   });
-  if (!r) return;
+  if (revisao !== revisaoArquivos) return;
+  if (!resposta.ok) {
+    tab.setAttribute('aria-busy', 'false');
+    const estadoErro = renderVazioEstado(
+      'padrao',
+      'Não foi possível carregar os arquivos',
+      resposta.error,
+      criarBtn('Tentar novamente', 'prim', () => carregarArquivos())
+    );
+    estadoErro.setAttribute('role', 'alert');
+    const linhaErro = document.createElement('div');
+    linhaErro.className = 'linhaT vazioLinha';
+    linhaErro.setAttribute('role', visaoGrade ? 'listitem' : 'row');
+    if (visaoGrade) linhaErro.appendChild(estadoErro);
+    else {
+      const celulaErro = document.createElement('div');
+      celulaErro.className = 'celulaVazia';
+      celulaErro.setAttribute('role', 'cell');
+      celulaErro.setAttribute('aria-colspan', '7');
+      celulaErro.appendChild(estadoErro);
+      linhaErro.appendChild(celulaErro);
+    }
+    tab.replaceChildren(linhaErro);
+    $('arqResumo').textContent = 'Falha ao carregar a lista de arquivos.';
+    toast(resposta.error, 'erro');
+    if (devolverFocoCategoria || devolverFocoSort) tab.querySelector('button')?.focus();
+    return;
+  }
+  const r = resposta.data;
+  salvarWorkspaceArquivos();
   arq.clipboard = r.clipboard || 0;
   arq.pasta = r.pasta || '/';
+  $('contextPath').textContent = arq.pasta;
   desenharArquivos(r);
+  if (devolverFocoCategoria) {
+    const botoes = [...$('arqCategorias').querySelectorAll('button[data-categoria]')];
+    (botoes.find((b) => b.dataset.categoria === arq.categoria) || botoes[0])?.focus();
+  } else if (devolverFocoSort) {
+    [...tab.querySelectorAll('[data-sort]')].find((el) => el.dataset.sort === devolverFocoSort)?.focus();
+  }
 }
 
 function desenharArquivos(r) {
+  const revisao = revisaoArquivos;
+  if (observadorLista) { observadorLista.disconnect(); observadorLista = null; }
   // trilha
   const tr = $('arqTrilha');
   tr.innerHTML = '';
@@ -1271,19 +1604,25 @@ function desenharArquivos(r) {
   chips.innerHTML = '';
   const todas = document.createElement('button');
   todas.className = 'chip' + (!arq.categoria ? ' ativo' : '');
+  todas.dataset.categoria = '';
+  todas.setAttribute('aria-pressed', String(!arq.categoria));
   todas.textContent = 'Todas';
   todas.onclick = () => carregarArquivos({ categoria: '', busca: '' });
   chips.appendChild(todas);
   for (const c of r.categorias || []) {
     const b = document.createElement('button');
     b.className = 'chip' + (arq.categoria === c ? ' ativo' : '');
+    b.dataset.categoria = c;
+    b.setAttribute('aria-pressed', String(arq.categoria === c));
     b.textContent = c;
     b.onclick = () => carregarArquivos({ categoria: arq.categoria === c ? '' : c });
     chips.appendChild(b);
   }
 
   $('btFavoritos').classList.toggle('prim', arq.favoritos);
+  $('btFavoritos').setAttribute('aria-pressed', String(arq.favoritos));
   $('btLixeira').classList.toggle('prim', arq.lixeira);
+  $('btLixeira').setAttribute('aria-pressed', String(arq.lixeira));
   $('btEsvaziar').classList.toggle('oculto', !arq.lixeira);
   $('btColar').classList.toggle('oculto', arq.clipboard === 0);
   $('colarN').textContent = arq.clipboard ? `(${arq.clipboard})` : '';
@@ -1291,29 +1630,43 @@ function desenharArquivos(r) {
   const tab = $('arqTabela');
   ultimaListagem = r;
   tab.classList.toggle('modoGrade', !!visaoGrade);
-  $('btVisao').textContent = visaoGrade ? 'Ver: Grade' : 'Ver: Lista';
+  tab.setAttribute('role', visaoGrade ? 'list' : 'table');
+  if (visaoGrade) tab.removeAttribute('aria-multiselectable');
+  else tab.setAttribute('aria-multiselectable', 'true');
+  $('btVisao').textContent = visaoGrade ? 'Ver: Lista' : 'Ver: Grade';
+  $('btVisao').setAttribute('aria-pressed', String(visaoGrade));
+  $('btVisao').title = visaoGrade ? 'Modo atual: grade. Alterne para lista.' : 'Modo atual: lista. Alterne para grade.';
   tab.innerHTML = '';
 
   // Cabeçalho ordenável (apenas no modo lista)
   if (!visaoGrade) {
     const head = document.createElement('div');
     head.className = 'tabelaHead';
-    const icoSort = '<svg class="sortIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 16l5-5 5 5"/></svg>';
+    head.setAttribute('role', 'row');
+    const icoSort = '<svg class="sortIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><path d="M7 16l5-5 5 5"/></svg>';
     const cols = [
-      { key: '', label: '', width: '44px' }, // checkbox/seleção
-      { key: 'nome', label: 'Nome', width: '1fr' },
-      { key: 'tamanho', label: 'Tamanho', width: '92px' },
-      { key: 'data', label: 'Modificado', width: '1.1fr' },
-      { key: 'tags', label: 'Tags', width: 'auto' },
+      { label: '', ariaLabel: 'Seleção', width: '26px' },
+      { label: '', ariaLabel: 'Tipo', width: '44px' },
+      { key: 'nome', label: 'Nome', width: 'minmax(0, 1fr)' },
+      { key: 'tamanho', label: 'Tamanho', width: '72px' },
+      { key: 'data', label: 'Modificado', width: 'minmax(110px, 1.1fr)' },
+      { key: 'tags', label: 'Tags', width: 'minmax(80px, .8fr)' },
+      { label: 'Ações', width: 'auto' },
     ];
-    head.style.gridTemplateColumns = '44px minmax(0, 1fr) 92px minmax(0, 1.1fr) auto';
+    head.style.gridTemplateColumns = '26px 44px minmax(0, 1fr) 72px minmax(110px, 1.1fr) minmax(80px, .8fr) auto';
     head.innerHTML = cols.map(c => `
-      <div data-sort="${c.key}" ${c.key ? `role="columnheader" aria-sort="${arqSort.col === c.key ? (arqSort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}" tabindex="0"` : ''} style="width:${c.width};${c.key ? '' : 'pointer-events:none;opacity:0'}"}>
+      <div ${c.key ? `data-sort="${c.key}" aria-sort="${arqSort.col === c.key ? (arqSort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}" tabindex="0"` : `aria-label="${c.ariaLabel || c.label}"`} role="columnheader" style="width:${c.width};${c.key ? '' : 'pointer-events:none'}">
         ${c.label}${c.key ? icoSort : ''}
       </div>
     `).join('');
     head.querySelectorAll('[data-sort]').forEach(el => {
-      el.onclick = () => { const k = el.dataset.sort; if (!k) return; if (arqSort.col === k) arqSort.dir = arqSort.dir === 'asc' ? 'desc' : 'asc'; else { arqSort.col = k; arqSort.dir = 'asc'; } carregarArquivos(arq); };
+      el.onclick = () => {
+        const k = el.dataset.sort;
+        if (!k) return;
+        if (arqSort.col === k) arqSort.dir = arqSort.dir === 'asc' ? 'desc' : 'asc';
+        else { arqSort.col = k; arqSort.dir = 'asc'; }
+        carregarArquivos(arq);
+      };
       el.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); el.click(); } };
     });
     tab.appendChild(head);
@@ -1335,97 +1688,376 @@ function desenharArquivos(r) {
   };
   const pastasOrdenadas = [...(r.pastas || [])].sort(sortFn);
   const itensOrdenados = [...(r.itens || [])].sort(sortFn);
+  ordemArquivosAtual = itensOrdenados;
+  atualizarDesfazer(r.desfazer);
+  const contextoPastas = $('contextPastas');
+  contextoPastas.replaceChildren();
+  if (!pastasOrdenadas.length) {
+    const vazio = document.createElement('span');
+    vazio.className = 'contextSemPastas';
+    vazio.textContent = 'Nenhuma subpasta aqui.';
+    contextoPastas.appendChild(vazio);
+  } else {
+    for (const pasta of pastasOrdenadas.slice(0, 60)) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'contextFolder';
+      b.textContent = pasta.nome;
+      b.title = pasta.caminho;
+      b.onclick = () => carregarArquivos({ pasta: pasta.caminho, busca: '', favoritos: false, lixeira: false });
+      contextoPastas.appendChild(b);
+    }
+    if (pastasOrdenadas.length > 60) {
+      const mais = document.createElement('span');
+      mais.className = 'contextSemPastas';
+      mais.textContent = `+${pastasOrdenadas.length - 60} pastas. Abra a lista para ver todas.`;
+      contextoPastas.appendChild(mais);
+    }
+  }
 
   if (!pastasOrdenadas.length && !itensOrdenados.length) {
-  } else {
-  for (const p of pastasOrdenadas) {
-    const row = document.createElement('div');
-    row.className = 'linhaT';
-    row.dataset.caminho = p.caminho;
-    row.innerHTML = (arq.lixeira ? '' : '<label class="chave selBox"><input type="checkbox"></label>') + '<div class="icone pasta">DIR</div><div class="nomeArq"></div><div class="meta"></div><div class="tags"></div><div class="acoesLinha"></div>';
-    row.querySelector('.nomeArq').textContent = p.nome;
-    row.querySelector('.nomeArq').onclick = () => carregarArquivos({ pasta: p.caminho, busca: '' });
-    row.querySelector('.meta').textContent = `${p.arquivos} arquivo(s)`;
-    if (p.favorita) {
-      const t = document.createElement('span'); t.textContent = '★ favorita';
-      row.querySelector('.tags').appendChild(t);
+    let titulo = 'Sua unidade está vazia';
+    let descricao = 'Adicione arquivos ou arraste-os para esta área para começar.';
+    let acao = criarBtn('Adicionar arquivos', 'prim', () => $('btImportar').click());
+    if (arq.busca) {
+      titulo = 'Nenhum resultado';
+      descricao = `A busca “${arq.busca}” não encontrou arquivos ou pastas.`;
+      acao = criarBtn('Limpar busca', 'sec', () => carregarArquivos({ busca: '' }));
+    } else if (arq.lixeira) {
+      titulo = 'Lixeira vazia';
+      descricao = 'Os arquivos excluídos recentemente aparecerão aqui.';
+      acao = null;
+    } else if (arq.favoritos) {
+      titulo = 'Nenhum favorito';
+      descricao = 'Marque arquivos e pastas com a estrela para encontrá-los aqui.';
+      acao = criarBtn('Ver todos os arquivos', 'sec', () => carregarArquivos({ favoritos: false }));
+    } else if (arq.categoria) {
+      titulo = `Nenhum item em “${arq.categoria}”`;
+      descricao = 'Escolha outra categoria ou volte a ver todos os arquivos.';
+      acao = criarBtn('Ver todas as categorias', 'sec', () => carregarArquivos({ categoria: '' }));
+    } else if (arq.pasta !== '/') {
+      titulo = 'Esta pasta está vazia';
+      descricao = 'Adicione arquivos ou arraste-os para esta pasta.';
     }
-    const ac = row.querySelector('.acoesLinha');
-    ac.appendChild(botaoLinha('Abrir', () => carregarArquivos({ pasta: p.caminho, busca: '' })));
-    ac.appendChild(botaoLinha('Renomear', () => renomearItem(p.caminho, true)));
-    ac.appendChild(botaoLinha(p.favorita ? 'Desfavoritar' : 'Favoritar', () => favoritar(p.caminho, !p.favorita)));
-    ac.appendChild(botaoLinha('Copiar', () => copiarItem(p.caminho)));
-    ac.appendChild(botaoLinha('Excluir', () => excluirItem(p, true), true));
-    ligarSelecao(row, p.caminho);
-    if (!arq.lixeira) { ligarArrasto(row); ligarDestino(row, p.caminho); }
-    tab.appendChild(row);
-  }
-  }
-  for (const a of itensOrdenados) {
-    const row = document.createElement('div');
-    row.className = 'linhaT';
-    row.dataset.caminho = a.caminho;
-    row.innerHTML = (arq.lixeira ? '' : '<label class="chave selBox"><input type="checkbox"></label>') + '<div class="icone"></div><div class="nomeArq"></div><div class="meta"></div><div class="tags"></div><div class="acoesLinha"></div>';
-    row.querySelector('.icone').textContent = icone(a.nome);
-    row.querySelector('.nomeArq').textContent = a.nome;
-    row.querySelector('.nomeArq').title = a.caminho;
-    row.querySelector('.nomeArq').onclick = () => abrirArquivo(a.caminho, a.nome);
-    row.querySelector('.meta').textContent = `${a.tamanhoTexto} · ${quando(a.atualizado)}`;
-    for (const t of a.tags || []) {
-      const s = document.createElement('span'); s.textContent = t;
-      row.querySelector('.tags').appendChild(s);
-    }
-    const ac = row.querySelector('.acoesLinha');
-    if (arq.lixeira) {
-      ac.appendChild(botaoLinha('Restaurar', () => restaurarItem(a.caminho)));
+    const linhaVazia = document.createElement('div');
+    linhaVazia.className = 'linhaT vazioLinha';
+    linhaVazia.setAttribute('role', visaoGrade ? 'listitem' : 'row');
+    if (visaoGrade) {
+      linhaVazia.appendChild(renderVazioEstado('arquivos', titulo, descricao, acao, true));
     } else {
-      ac.appendChild(botaoLinha('Abrir', () => abrirArquivo(a.caminho, a.nome)));
-      ac.appendChild(botaoLinha('Exportar', () => exportarItem(a.caminho)));
-      if (estado && estado.user) {
-        if (!a.msgId) ac.appendChild(botaoLinha('Enviar', () => enviarItem(a.caminho)));
+      const celula = document.createElement('div');
+      celula.className = 'celulaVazia';
+      celula.setAttribute('role', 'cell');
+      celula.setAttribute('aria-colspan', '7');
+      celula.appendChild(renderVazioEstado('arquivos', titulo, descricao, acao, true));
+      linhaVazia.appendChild(celula);
+    }
+    tab.replaceChildren(linhaVazia);
+    tab.setAttribute('aria-busy', 'false');
+    atualizarBulk();
+    $('arqResumo').textContent = `${titulo}. ${r.totalItens || 0} arquivo(s) · ${fmt(r.totalBytes || 0)}.`;
+    return;
+  }
+  const definirCelula = (el, rotulo) => {
+    if (visaoGrade) {
+      el.removeAttribute('role');
+      el.removeAttribute('aria-label');
+    } else {
+      el.removeAttribute('aria-hidden');
+      el.setAttribute('role', 'cell');
+      if (rotulo) el.setAttribute('aria-label', rotulo);
+    }
+  };
+  const criarLinha = ({ nome, caminho, pasta, dados }) => {
+    const row = document.createElement('div');
+    row.className = 'linhaT';
+    row.dataset.caminho = caminho;
+    row.setAttribute('role', visaoGrade ? 'listitem' : 'row');
+    row.setAttribute('aria-label', `${pasta ? 'Pasta' : 'Arquivo'} ${nome}`);
+
+    let selecao;
+    if (arq.lixeira) {
+      selecao = document.createElement('div');
+      selecao.className = 'selVazio';
+      selecao.setAttribute('aria-hidden', 'true');
+    } else {
+      selecao = document.createElement('label');
+      selecao.className = 'chave selBox';
+      const check = document.createElement('input');
+      check.type = 'checkbox';
+      check.setAttribute('aria-label', `Selecionar ${pasta ? 'pasta' : 'arquivo'} ${nome}`);
+      selecao.appendChild(check);
+    }
+    definirCelula(selecao, arq.lixeira ? 'Seleção indisponível na lixeira' : 'Selecionar');
+
+    const iconeEl = document.createElement('div');
+    iconeEl.className = 'icone' + (pasta ? ' pasta' : '');
+    iconeEl.textContent = pasta ? 'DIR' : icone(nome);
+    definirCelula(iconeEl, pasta ? 'Pasta' : 'Tipo de arquivo');
+
+    const nomeCelula = document.createElement('div');
+    nomeCelula.className = 'nomeArqCelula';
+    definirCelula(nomeCelula);
+    const nomeBtn = document.createElement('button');
+    nomeBtn.type = 'button';
+    nomeBtn.className = 'nomeArq';
+    nomeBtn.textContent = nome;
+    nomeBtn.title = caminho;
+    nomeBtn.onclick = () => pasta ? carregarArquivos({ pasta: caminho, busca: '' }) : abrirArquivo(caminho, nome);
+    nomeCelula.appendChild(nomeBtn);
+
+    const tamanho = document.createElement('div');
+    tamanho.className = 'meta tamanho';
+    tamanho.textContent = pasta ? `${dados.arquivos} arquivo(s)` : dados.tamanhoTexto;
+    definirCelula(tamanho, pasta ? `${dados.arquivos} arquivo(s)` : `Tamanho: ${dados.tamanhoTexto}`);
+
+    const modificado = document.createElement('div');
+    modificado.className = 'meta modificado';
+    modificado.textContent = pasta ? '' : quando(dados.atualizado);
+    definirCelula(modificado, !pasta && dados.atualizado ? `Modificado: ${quando(dados.atualizado)}` : '');
+
+    const tags = document.createElement('div');
+    tags.className = 'tags';
+    definirCelula(tags, 'Tags');
+    if (pasta && dados.favorita) {
+      const tag = document.createElement('span');
+      tag.textContent = '★ favorita';
+      tags.appendChild(tag);
+    }
+    if (!pasta) {
+      for (const tag of dados.tags || []) {
+        const span = document.createElement('span');
+        span.textContent = tag;
+        tags.appendChild(span);
       }
-      ac.appendChild(botaoLinha('Renomear', () => renomearItem(a.caminho, false)));
-      ac.appendChild(botaoLinha('Tags', () => editarTags(a)));
-      ac.appendChild(botaoLinha(a.favorito ? '★' : '☆', () => favoritar(a.caminho, !a.favorito)));
-      ac.appendChild(botaoLinha('Copiar', () => copiarItem(a.caminho)));
-      ac.appendChild(botaoLinha('Excluir', () => excluirItem(a, false), true));
-      if (a.msgId) {
+      if (dados.msgId) {
         const marca = document.createElement('span');
         marca.textContent = 'no Telegram';
-        marca.title = `Mensagem ${a.msgId}`;
-        row.querySelector('.tags').appendChild(marca);
+        marca.title = `Mensagem ${dados.msgId}`;
+        tags.appendChild(marca);
       }
     }
-    ligarSelecao(row, a.caminho);
-    if (!arq.lixeira) ligarArrasto(row);
-    tab.appendChild(row);
-  }
-  atualizarBulk();
-  $('arqResumo').textContent = `${r.totalItens || 0} arquivo(s) · ${fmt(r.totalBytes || 0)}${arq.lixeira ? ' na lixeira' : ''}`;
+
+    const acoes = document.createElement('div');
+    acoes.className = 'acoesLinha';
+    definirCelula(acoes, 'Ações');
+    if (pasta) {
+      acoes.appendChild(botaoLinha('Abrir', () => carregarArquivos({ pasta: caminho, busca: '' })));
+      acoes.appendChild(botaoLinha('Renomear', () => renomearItem(caminho, true)));
+      acoes.appendChild(botaoLinha(dados.favorita ? 'Desfavoritar' : 'Favoritar', () => favoritar(caminho, !dados.favorita)));
+      acoes.appendChild(botaoLinha('Copiar', () => copiarItem(caminho)));
+      acoes.appendChild(botaoLinha('Excluir', () => excluirItem(dados, true), true));
+    } else if (arq.lixeira) {
+      acoes.appendChild(botaoLinha('Restaurar', () => restaurarItem(caminho)));
+    } else {
+      acoes.appendChild(botaoLinha('Abrir', () => abrirArquivo(caminho, nome)));
+      acoes.appendChild(botaoLinha('Exportar', () => exportarItem(caminho)));
+      if (estado && estado.user && !dados.msgId) acoes.appendChild(botaoLinha('Enviar', () => enviarItem(caminho)));
+      acoes.appendChild(botaoLinha('Renomear', () => renomearItem(caminho, false)));
+      acoes.appendChild(botaoLinha('Tags', () => editarTags(dados)));
+      acoes.appendChild(botaoLinha(dados.favorito ? '★' : '☆', () => favoritar(caminho, !dados.favorito), false, dados.favorito ? 'Remover dos favoritos' : 'Adicionar aos favoritos'));
+      acoes.appendChild(botaoLinha('Copiar', () => copiarItem(caminho)));
+      acoes.appendChild(botaoLinha('Excluir', () => excluirItem(dados, false), true));
+    }
+
+    row.append(selecao, iconeEl, nomeCelula, tamanho, modificado, tags, acoes);
+    ligarSelecao(row, caminho);
+    if (!arq.lixeira) {
+      ligarArrasto(row);
+      if (pasta) ligarDestino(row, caminho);
+    }
+    return row;
+  };
+
+  let pastaIndex = 0;
+  let arquivoIndex = 0;
+  let renderizados = 0;
+  const totalLinhas = pastasOrdenadas.length + itensOrdenados.length;
+  const sentinela = document.createElement('div');
+  sentinela.className = 'listaSentinela';
+  sentinela.setAttribute('aria-hidden', 'true');
+  const resumoFinal = `${r.totalItens || 0} arquivo(s) · ${fmt(r.totalBytes || 0)}${arq.lixeira ? ' na lixeira' : ''}`;
+  const renderizarLote = () => {
+    if (revisao !== revisaoArquivos) return;
+    const fragmento = document.createDocumentFragment();
+    let quantidade = 0;
+    while (quantidade < 150 && (pastaIndex < pastasOrdenadas.length || arquivoIndex < itensOrdenados.length)) {
+      if (pastaIndex < pastasOrdenadas.length) {
+        const pasta = pastasOrdenadas[pastaIndex++];
+        fragmento.appendChild(criarLinha({ nome: pasta.nome, caminho: pasta.caminho, pasta: true, dados: pasta }));
+      } else {
+        const arquivo = itensOrdenados[arquivoIndex++];
+        fragmento.appendChild(criarLinha({ nome: arquivo.nome, caminho: arquivo.caminho, pasta: false, dados: arquivo }));
+      }
+      quantidade++;
+    }
+    tab.appendChild(fragmento);
+    renderizados += quantidade;
+    atualizarBulk();
+    const temMais = pastaIndex < pastasOrdenadas.length || arquivoIndex < itensOrdenados.length;
+    if (!temMais) {
+      if (observadorLista) { observadorLista.disconnect(); observadorLista = null; }
+      sentinela.remove();
+      tab.setAttribute('aria-busy', 'false');
+      $('arqResumo').textContent = resumoFinal;
+      return;
+    }
+    $('arqResumo').textContent = `${renderizados.toLocaleString('pt-BR')} de ${totalLinhas.toLocaleString('pt-BR')} itens · ${resumoFinal}`;
+    tab.appendChild(sentinela);
+    if ('IntersectionObserver' in window) {
+      if (observadorLista) observadorLista.disconnect();
+      observadorLista = new IntersectionObserver((entradas) => {
+        if (!entradas.some((entrada) => entrada.isIntersecting)) return;
+        observadorLista.disconnect();
+        observadorLista = null;
+        sentinela.remove();
+        requestAnimationFrame(renderizarLote);
+      }, { root: null, rootMargin: '320px 0px' });
+      observadorLista.observe(sentinela);
+    } else {
+      requestAnimationFrame(renderizarLote);
+    }
+  };
+  tab.setAttribute('aria-busy', 'true');
+  renderizarLote();
 }
 
 // ---------- abrir arquivo: mídia abre no player do DS; resto abre no sistema ----------
 const EXT_VIDEO = { MP4:1, MKV:1, AVI:1, MOV:1, WEBM:1, M4V:1, OGV:1, WMV:1, FLV:1 };
 const EXT_AUDIO = { MP3:1, WAV:1, FLAC:1, OGG:1, AAC:1, M4A:1, WMA:1, OPUS:1 };
-function webdavUrl(caminho) {
-  const wd = estado && estado.webdav ? estado.webdav : null;
-  if (!wd || !wd.porta) return null;
-  return `http://127.0.0.1:${wd.porta}${caminho}`;
-}
-function abrirArquivo(caminho, nome) {
+async function abrirArquivo(caminho, nome) {
   const ext = (nome.split('.').pop() || '').toUpperCase();
   if (EXT_VIDEO[ext] || EXT_AUDIO[ext]) {
-    const url = webdavUrl(caminho);
-    const token = estado && estado.webdav ? estado.webdav.token : '';
-    if (url && typeof window.abrirMidia === 'function') {
-      window.abrirMidia(url, nome, ext, token);
-      return;
+    const wd = estado && estado.webdav ? estado.webdav : null;
+    if (wd?.porta && typeof window.abrirMidia === 'function') {
+      const media = await chamarBruto(null, 'arquivoMediaUrl', caminho);
+      if (media.ok && media.data?.url && media.data?.grant) {
+        window.abrirMidia(media.data.url, nome, EXT_VIDEO[ext] ? 'video' : 'audio', media.data.grant, caminho);
+        return;
+      }
     }
     // fallback se não houver WebDAV ou player: abre no sistema
-    api.arquivoAbrir(caminho);
+    await chamarBruto(null, 'arquivoAbrir', caminho);
     return;
   }
-  api.arquivoAbrir(caminho);
+  await chamarBruto(null, 'arquivoAbrir', caminho);
+}
+
+const EXT_TEXTO_PREVIA = new Set(['TXT', 'MD', 'CSV', 'JSON', 'LOG', 'XML', 'YAML', 'YML', 'TOML', 'INI', 'RS', 'JS', 'CSS', 'PY', 'HTML']);
+const EXT_IMAGEM_PREVIA = new Set(['PNG', 'JPG', 'JPEG', 'GIF', 'WEBP', 'BMP']);
+let quickLookDialog = null;
+let quickLookItems = [];
+let quickLookIndex = 0;
+let quickLookToken = 0;
+let quickLookFocoAnterior = null;
+
+function suportaPreviaRapida(nome) {
+  const ext = (nome.split('.').pop() || '').toUpperCase();
+  return EXT_IMAGEM_PREVIA.has(ext) || EXT_TEXTO_PREVIA.has(ext) || EXT_VIDEO[ext] || EXT_AUDIO[ext];
+}
+
+function prepararQuickLook() {
+  if (quickLookDialog) return quickLookDialog;
+  const dialog = document.createElement('dialog');
+  dialog.className = 'quickLook';
+  dialog.setAttribute('aria-label', 'Prévia rápida do arquivo');
+  dialog.innerHTML = `
+    <header class="quickLookHead">
+      <div><span>PRÉVIA RÁPIDA</span><h2 id="quickLookTitulo"></h2><p id="quickLookInfo"></p></div>
+      <button class="quickLookFechar" type="button" aria-label="Fechar prévia">×</button>
+    </header>
+    <div class="quickLookConteudo" id="quickLookConteudo" aria-live="polite"></div>
+    <footer class="quickLookFooter">
+      <button class="btn ghost" id="quickLookAnterior" type="button">← Anterior</button>
+      <span id="quickLookPosicao"></span>
+      <button class="btn ghost" id="quickLookProximo" type="button">Próximo →</button>
+    </footer>`;
+  document.body.appendChild(dialog);
+  dialog.querySelector('.quickLookFechar').onclick = () => dialog.close();
+  dialog.querySelector('#quickLookAnterior').onclick = () => navegarQuickLook(-1);
+  dialog.querySelector('#quickLookProximo').onclick = () => navegarQuickLook(1);
+  dialog.addEventListener('close', () => {
+    quickLookToken++;
+    dialog.querySelector('#quickLookConteudo').replaceChildren();
+    dialog.querySelector('#quickLookTitulo').textContent = '';
+    dialog.querySelector('#quickLookInfo').textContent = '';
+    quickLookItems = [];
+    quickLookIndex = 0;
+    if (quickLookFocoAnterior?.isConnected) quickLookFocoAnterior.focus();
+    quickLookFocoAnterior = null;
+  });
+  dialog.addEventListener('cancel', (e) => { e.preventDefault(); dialog.close(); });
+  quickLookDialog = dialog;
+  return dialog;
+}
+
+function navegarQuickLook(delta) {
+  if (!quickLookItems.length) return;
+  quickLookIndex = (quickLookIndex + delta + quickLookItems.length) % quickLookItems.length;
+  mostrarQuickLookAtual();
+}
+
+async function mostrarQuickLookAtual() {
+  const item = quickLookItems[quickLookIndex];
+  if (!item) return;
+  const dialog = prepararQuickLook();
+  const token = ++quickLookToken;
+  const titulo = dialog.querySelector('#quickLookTitulo');
+  const info = dialog.querySelector('#quickLookInfo');
+  const conteudo = dialog.querySelector('#quickLookConteudo');
+  titulo.textContent = item.nome;
+  info.textContent = item.caminho;
+  dialog.querySelector('#quickLookPosicao').textContent = `${quickLookIndex + 1} de ${quickLookItems.length}`;
+  dialog.querySelector('#quickLookAnterior').disabled = quickLookItems.length < 2;
+  dialog.querySelector('#quickLookProximo').disabled = quickLookItems.length < 2;
+  conteudo.replaceChildren(renderVazioEstado('padrao', 'Carregando prévia…', ''));
+  if (!dialog.open) {
+    quickLookFocoAnterior = document.activeElement;
+    dialog.showModal();
+    dialog.querySelector('.quickLookFechar').focus();
+  }
+  const ext = (item.nome.split('.').pop() || '').toUpperCase();
+  if (EXT_VIDEO[ext] || EXT_AUDIO[ext]) {
+    dialog.close();
+    abrirArquivo(item.caminho, item.nome);
+    return;
+  }
+  const previa = await chamar(null, 'arquivoPrevia', item.caminho);
+  if (token !== quickLookToken || !dialog.open) return;
+  conteudo.replaceChildren();
+  if (!previa || previa.tipo === 'indisponivel') {
+    const aviso = document.createElement('div');
+    aviso.className = 'quickLookAviso';
+    aviso.textContent = previa?.mensagem || 'Não foi possível gerar a prévia deste arquivo.';
+    conteudo.appendChild(aviso);
+  } else if (previa.tipo === 'imagem') {
+    const img = document.createElement('img');
+    img.alt = item.nome;
+    img.src = `data:${previa.mime};base64,${previa.dados}`;
+    conteudo.appendChild(img);
+  } else {
+    const texto = document.createElement('pre');
+    texto.textContent = previa.dados || '';
+    conteudo.appendChild(texto);
+  }
+}
+
+function abrirQuickLook(caminho) {
+  if (arq.lixeira) { toast('A prévia rápida fica disponível fora da Lixeira.', 'aviso'); return; }
+  const itens = ordemArquivosAtual.filter((item) => suportaPreviaRapida(item.nome));
+  const indice = itens.findIndex((item) => item.caminho === caminho);
+  if (indice < 0) { toast('Selecione uma imagem, mídia ou arquivo de texto para abrir a prévia.', 'aviso'); return; }
+  quickLookItems = itens;
+  quickLookIndex = indice;
+  mostrarQuickLookAtual();
+}
+
+async function desfazerUltimaAcao() {
+  const resultado = await chamar($('btDesfazer'), 'desfazerAcao');
+  if (!resultado) return;
+  if (!resultado.ok) { toast(resultado.descricao || 'Nada para desfazer.', 'aviso'); return; }
+  toast(`Desfeito: ${resultado.descricao}`, 'ok');
+  carregarArquivos();
 }
 
 function icone(nome) {
@@ -1434,11 +2066,14 @@ function icone(nome) {
   return mapa[ext] || (ext.slice(0, 3) || 'FILE');
 }
 
-function botaoLinha(texto, onclick, perigo) {
+function botaoLinha(texto, onclick, perigo, rotulo) {
   const b = document.createElement('button');
   b.textContent = texto;
   b.className = 'btn ' + (perigo ? 'danger sm' : 'ghost sm');
-  if (perigo) b.title = 'Excluir item';
+  if (rotulo) {
+    b.title = rotulo;
+    b.setAttribute('aria-label', rotulo);
+  } else if (perigo) b.title = 'Excluir item';
   b.onclick = onclick;
   return b;
 }
@@ -1539,20 +2174,25 @@ async function reiniciarTransferencia(t) {
 // Helper para criar botões do Design System com ícones SVG
 function criarBtn(texto, classes, click, title, ico) {
   const btn = document.createElement('button');
+  btn.type = 'button';
   btn.className = 'btn ' + classes;
   if (ico) {
     const icos = {
-      pause: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>',
-      play: '<svg class="ico" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>',
-      restart: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M21 21v-5h-5"/></svg>',
-      delete: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>',
+      cancel: '<svg aria-hidden="true" focusable="false" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m18 6-12 12M6 6l12 12"/></svg>',
+      pause: '<svg aria-hidden="true" focusable="false" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>',
+      play: '<svg aria-hidden="true" focusable="false" class="ico" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>',
+      restart: '<svg aria-hidden="true" focusable="false" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M21 21v-5h-5"/></svg>',
+      delete: '<svg aria-hidden="true" focusable="false" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>',
     };
     btn.innerHTML = icos[ico] || '';
     if (texto) btn.appendChild(document.createTextNode(' ' + texto));
   } else {
     btn.textContent = texto;
   }
-  if (title) btn.title = title;
+  if (title) {
+    btn.title = title;
+    btn.setAttribute('aria-label', title);
+  }
   if (click) btn.onclick = click;
   return btn;
 }
@@ -1642,9 +2282,11 @@ function ligarSelecao(row, caminho) {
   const box = row.querySelector('.selBox input');
   if (!box) return;
   box.checked = selecionados.has(caminho);
+  if (row.getAttribute('role') === 'row') row.setAttribute('aria-selected', String(box.checked));
   row.classList.toggle('sel', box.checked);
   box.addEventListener('change', () => {
     if (box.checked) selecionados.add(caminho); else selecionados.delete(caminho);
+    if (row.getAttribute('role') === 'row') row.setAttribute('aria-selected', String(box.checked));
     row.classList.toggle('sel', box.checked);
     atualizarBulk();
   });
@@ -1734,8 +2376,14 @@ $('btBulkMover').onclick = async () => {
 $('btVisao').onclick = () => {
   visaoGrade = !visaoGrade;
   lsSet('elidisk.visao', visaoGrade ? 'grade' : 'lista');
+  salvarWorkspaceArquivos();
   if (ultimaListagem) desenharArquivos(ultimaListagem);
   toast(visaoGrade ? 'Modo grade ativado.' : 'Modo lista ativado.', 'info');
+};
+$('btDesfazer').onclick = desfazerUltimaAcao;
+$('btQuicklook').onclick = () => {
+  const ativo = document.activeElement?.closest?.('.linhaT')?.dataset.caminho;
+  abrirQuickLook(selecionados.values().next().value || ativo || '');
 };
 
 // ---- arrastar e soltar (interno + arquivos do Windows) ----
@@ -1844,13 +2492,26 @@ ligarDestino($('arqTabela'), () => arq.pasta);
 window.addEventListener('dragover', (e) => e.preventDefault());
 window.addEventListener('drop', (e) => e.preventDefault());
 document.addEventListener('keydown', async (e) => {
-  if (telaAtual !== 'arquivos' || janelaEstado) return;
+  if (quickLookDialog?.open) {
+    if (e.key === 'ArrowLeft') { e.preventDefault(); navegarQuickLook(-1); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); navegarQuickLook(1); }
+    return;
+  }
+  if (telaAtual !== 'arquivos' || janelaEstado || notificacoesEstado || $('midiaModal')) return;
   const alvo = e.target;
-  if (alvo && (alvo.tagName === 'INPUT' || alvo.tagName === 'TEXTAREA' || alvo.tagName === 'SELECT' || alvo.isContentEditable)) return;
+  const checkbox = alvo?.matches?.('input[type="checkbox"]');
+  if (alvo && !checkbox && (alvo.tagName === 'INPUT' || alvo.tagName === 'TEXTAREA' || alvo.tagName === 'SELECT' || alvo.isContentEditable)) return;
+  if (checkbox) return;
   const mod = e.ctrlKey || e.metaKey;
+  if ((e.key === 'Delete' || e.key === 'Backspace') && !checkbox && alvo?.closest?.('button, a, [tabindex]')) return;
   if ((e.key === 'Delete' || e.key === 'Backspace') && selecionados.size && !arq.lixeira) { e.preventDefault(); excluirSelecionados(); }
   else if (mod && e.key.toLowerCase() === 'c' && selecionados.size) { e.preventDefault(); copiarSelecionados(); }
   else if (mod && e.key.toLowerCase() === 'v') { e.preventDefault(); $('btColar').click(); }
+  else if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); if (!$('btDesfazer').disabled) desfazerUltimaAcao(); }
+  else if (e.key === ' ' && !mod && !alvo?.closest?.('button, a')) {
+    const caminho = selecionados.values().next().value || alvo?.closest?.('.linhaT')?.dataset.caminho;
+    if (caminho) { e.preventDefault(); abrirQuickLook(caminho); }
+  }
 });
 
 // =====================================================================
@@ -1859,19 +2520,22 @@ document.addEventListener('keydown', async (e) => {
 let ferrAtual = 'contas';
 let botEditando = null;
 let driveAtual = { remote: '', pasta: '', itens: [] };
+const transfNavegacao = { origem: '', destino: '' };
+const transfSeq = { origem: 0, destino: 0 };
 let assinContas = '';
 let assinBots = '';
 let mcpCarregado = false;
 
 function mostrarFerramenta(qual) {
   ferrAtual = qual;
-  document.querySelectorAll('.aba[data-ferr]').forEach((x) => x.classList.toggle('ativo', x.dataset.ferr === qual));
+  atualizarEstadoAbas('.aba[data-ferr]', 'ferr', qual);
   document.querySelectorAll('.painelF').forEach((p) => p.classList.add('oculto'));
   const painel = { contas: 'ferrContas', clone: 'ferrClone', bots: 'ferrBots', drive: 'ferrDrive', mcp: 'ferrMcp' }[qual];
   if (painel) $(painel).classList.remove('oculto');
   carregarFerramenta(qual);
 }
 document.querySelectorAll('.aba[data-ferr]').forEach((b) => b.addEventListener('click', () => mostrarFerramenta(b.dataset.ferr)));
+configurarNavegacaoAbas($('abasF'), '.aba[data-ferr]', (tab) => tab.click());
 
 function carregarFerramenta(qual) {
   if (qual === 'contas') { assinContas = ''; if (estado) renderContas(estado.contas || []); carregarContaTransferencia(); }
@@ -1899,7 +2563,7 @@ function renderContas(lista) {
   const el = $('listaContas');
   if (!lista.length) {
     const btn = criarBtn('Adicionar conta', 'prim', () => { $('contaNome').scrollIntoView({ behavior: 'smooth', block: 'center' }); $('contaNome').focus(); });
-    el.innerHTML = renderVazioEstado('contas', 'Nenhuma conta', 'Adicione a primeira conta abaixo.', btn);
+    el.replaceChildren(renderVazioEstado('contas', 'Nenhuma conta', 'Adicione a primeira conta abaixo.', btn));
     return;
   }
   el.innerHTML = '';
@@ -2026,7 +2690,7 @@ function renderContasTransferencias(lista) {
   if (assin === assinCtf) return;
   assinCtf = assin;
   if (!lista.length) {
-    el.innerHTML = renderVazioEstado('transferencias', 'Nenhuma transferência entre contas', 'Selecione um arquivo, origem e destino para começar.');
+    el.replaceChildren(renderVazioEstado('transferencias', 'Nenhuma transferência entre contas', 'Selecione um arquivo, origem e destino para começar.'));
     return;
   }
   el.innerHTML = '';
@@ -2038,23 +2702,32 @@ function renderContasTransferencias(lista) {
       concluida: 'Concluída', erro: 'Erro', cancelada: 'Cancelada',
     }[j.fase] || j.fase;
     const classe = j.fase === 'concluida' ? 'concluida' : j.fase === 'erro' ? 'erro' : j.fase === 'cancelada' ? 'cancelada' : 'rodando';
-    const tipoClasse = j.fase === 'enviando' ? 'enviando' : j.fase === 'baixando' ? 'baixando' : '';
+    const tipoClasse = ['enviando', 'baixando', 'concluida', 'erro', 'cancelada'].includes(j.fase) ? j.fase : '';
+    const faseIcone = j.fase === 'enviando'
+      ? '<svg aria-hidden="true" focusable="false" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>'
+      : j.fase === 'baixando'
+        ? '<svg aria-hidden="true" focusable="false" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="m5 12 7 7 7-7"/></svg>'
+        : j.fase === 'concluida'
+          ? '<svg aria-hidden="true" focusable="false" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4L19 6"/></svg>'
+          : j.fase === 'erro'
+            ? '<svg aria-hidden="true" focusable="false" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16h.01"/></svg>'
+            : '<svg aria-hidden="true" focusable="false" class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 6-12 12M6 6l12 12"/></svg>';
     const item = document.createElement('div');
     item.className = 'transfItem st-' + classe;
     item.innerHTML = `
-      <span class="transfTipo ${tipoClasse}">${faseTxt}</span>
-      <span class="transfNome"></span>
+      <span class="transfTipo ${tipoClasse}">${faseIcone}<span class="transfFase"></span></span>
+      <div class="transfContaInfo"><span class="transfNome"><span class="transfNomeTexto"></span></span><span class="transfRota"></span></div>
       <div class="transfMeta">
-        <div class="transfBarra"><div class="transfBarraFill" style="width:${pct.toFixed(1)}%"></div></div>
-        <span class="transfMetaLinha">
-          <span class="transfVelocidade">${fmt(j.feito || 0)} / ${fmt(j.total || 0)}</span>
-          <span class="transfEta"></span>
-        </span>
+        <div class="transfBarra" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}" aria-valuetext="${Math.round(pct)}% concluído"><div class="transfBarraFill" style="width:${pct.toFixed(1)}%"></div></div>
+        <div class="transfMetaLinha"><span class="transfVolume"><strong>${Math.round(pct)}%</strong> ${fmt(j.feito || 0)} / ${fmt(j.total || 0)}</span></div>
       </div>
       <div class="transfAcoes"></div>`;
-    item.querySelector('.transfNome').textContent = j.nome;
+    item.querySelector('.transfFase').textContent = faseTxt;
+    item.querySelector('.transfNomeTexto').textContent = j.nome;
     item.querySelector('.transfNome').title = j.caminhoVirtual || j.nome;
-    item.querySelector('.transfEta').textContent = `${j.origemNome} → ${j.destinoNome}`;
+    item.querySelector('.transfRota').textContent = `${j.origemNome} → ${j.destinoNome}`;
+    item.querySelector('.transfRota').title = `${j.origemNome} → ${j.destinoNome}`;
+    item.querySelector('.transfBarra').setAttribute('aria-label', `Progresso da transferência de ${j.nome}`);
     const ac = item.querySelector('.transfAcoes');
     if (rodando) {
       ac.appendChild(criarBtn('Cancelar', 'sec sm', () => cancelarContaTransferencia(j.id)));
@@ -2168,10 +2841,10 @@ function renderBots(lista) {
   const visiveis = filtro ? lista.filter((b) => (b.nome + ' ' + (b.username || '')).toLowerCase().includes(filtro)) : lista;
   if (!lista.length) {
     const btn = criarBtn('Cadastrar bot', 'prim', () => { limparFormBot(); $('botNome').scrollIntoView({ behavior: 'smooth', block: 'center' }); setTimeout(() => $('botNome').focus(), 250); });
-    el.innerHTML = renderVazioEstado('bots', 'Nenhum bot', 'Crie um no @BotFather e cadastre abaixo.', btn);
+    el.replaceChildren(renderVazioEstado('bots', 'Nenhum bot', 'Crie um no @BotFather e cadastre abaixo.', btn));
     return;
   }
-  if (!visiveis.length) { el.innerHTML = renderVazioEstado('bots', 'Nenhum bot encontrado', 'Tente outro termo de filtro.'); return; }
+  if (!visiveis.length) { el.replaceChildren(renderVazioEstado('bots', 'Nenhum bot encontrado', 'Tente outro termo de filtro.')); return; }
   el.innerHTML = '';
   for (const b of visiveis) {
     const row = document.createElement('div');
@@ -2256,9 +2929,21 @@ async function carregarDrive() {
   if (!s) { st.textContent = 'Não foi possível consultar o rclone.'; return; }
   const sel = $('driveRemote');
   const atuais = [...new Set([...(s.remotes || []), s.remote].filter(Boolean))];
-  const opcoes = atuais.map((r) => `<option value="${r}">${r}</option>`).join('') || '<option value="">— nenhum remote —</option>';
-  sel.innerHTML = opcoes;
-  if (s.remote && atuais.includes(s.remote)) sel.value = s.remote;
+  const preencherRemote = (alvo, selecionado) => {
+    alvo.replaceChildren();
+    if (!atuais.length) {
+      const vazio = document.createElement('option');
+      vazio.value = ''; vazio.textContent = '— nenhum remote —'; alvo.appendChild(vazio);
+      return;
+    }
+    for (const remote of atuais) {
+      const opcao = document.createElement('option');
+      opcao.value = remote; opcao.textContent = remote; alvo.appendChild(opcao);
+    }
+    alvo.value = atuais.includes(selecionado) ? selecionado : atuais[0];
+  };
+  const remoteDriveAnterior = sel.value;
+  preencherRemote(sel, s.remote || remoteDriveAnterior);
   driveAtual.remote = sel.value || s.remote || '';
   // selects de transferência entre drives
   const so = $('transfOrigemRemote');
@@ -2266,17 +2951,104 @@ async function carregarDrive() {
   if (so && sd) {
     const valorOrigem = so.value || s.remote || atuais[0] || '';
     const valorDestino = sd.value || atuais.find((r) => r !== valorOrigem) || atuais[0] || '';
-    so.innerHTML = opcoes;
-    sd.innerHTML = opcoes;
-    so.value = valorOrigem;
-    sd.value = valorDestino;
+    preencherRemote(so, valorOrigem);
+    preencherRemote(sd, valorDestino);
+    if (so.value !== valorOrigem) transfNavegacao.origem = '';
+    if (sd.value !== valorDestino) transfNavegacao.destino = '';
   }
   if (!driveAtual.pasta && s.pasta) { driveAtual.pasta = s.pasta; $('drivePasta').value = s.pasta; }
   st.textContent = s.rcloneOk
     ? `${s.versao || 'rclone'} · ${s.configurado ? 'remote ' + s.remote + ' pronto' : 'configure um remote do tipo drive'}`
     : 'rclone.exe não encontrado. Coloque em resources\\vendor ou instale o rclone.';
   if (s.configurado) listarDrive();
+  if (s.rcloneOk && atuais.length) {
+    listarTransferencia('origem');
+    listarTransferencia('destino');
+  }
 }
+
+const transfPainel = {
+  origem: { remote: 'transfOrigemRemote', campo: 'transfOrigemCaminho', lista: 'transfOrigemLista', path: 'transfOrigemPath', pasta: 'btTransfOrigemPasta' },
+  destino: { remote: 'transfDestinoRemote', campo: 'transfDestinoCaminho', lista: 'transfDestinoLista', path: 'transfDestinoPath', pasta: 'btTransfDestinoPasta' },
+};
+
+async function listarTransferencia(lado, botao) {
+  const cfg = transfPainel[lado];
+  const sequencia = ++transfSeq[lado];
+  const lista = $(cfg.lista);
+  const remote = $(cfg.remote).value;
+  const caminho = transfNavegacao[lado];
+  $(cfg.path).textContent = caminho ? `/${caminho}` : '/';
+  if (!remote) {
+    lista.replaceChildren(renderVazioEstado('drives', 'Escolha um remote', 'Configure um remote do rclone para navegar.'));
+    return;
+  }
+  lista.replaceChildren(renderVazioEstado('drives', 'Carregando…', ''));
+  const itens = await chamar(botao || null, 'driveListar', { remote, caminho });
+  if (sequencia !== transfSeq[lado]) return;
+  if (!itens) {
+    lista.replaceChildren(renderVazioEstado('drives', 'Não foi possível listar', 'Confira o remote e tente atualizar.'));
+    return;
+  }
+  if (!itens.length) {
+    lista.replaceChildren(renderVazioEstado('drives', 'Pasta vazia', 'Nenhum item neste local.'));
+    return;
+  }
+  const fragmento = document.createDocumentFragment();
+  for (const item of itens) {
+    const linha = document.createElement('div');
+    linha.className = 'drivePaneRow';
+    linha.setAttribute('role', 'listitem');
+    const nome = document.createElement('span');
+    nome.className = 'drivePaneNome';
+    nome.textContent = `${item.pasta ? '▰ ' : '· '}${item.nome}`;
+    nome.title = item.caminho;
+    const meta = document.createElement('span');
+    meta.className = 'drivePaneMeta';
+    meta.textContent = item.pasta ? 'Pasta' : fmt(item.tamanho);
+    const acoes = document.createElement('div');
+    acoes.className = 'drivePaneAcoes';
+    if (item.pasta) {
+      acoes.appendChild(botaoLinha('Abrir', () => {
+        transfNavegacao[lado] = item.caminho;
+        listarTransferencia(lado);
+      }));
+      if (lado === 'origem') acoes.appendChild(botaoLinha('Usar', () => {
+        $(cfg.campo).value = item.caminho;
+        linha.classList.add('selecionado');
+      }));
+    } else if (lado === 'origem') {
+      acoes.appendChild(botaoLinha('Selecionar', () => {
+        $(cfg.campo).value = item.caminho;
+        lista.querySelectorAll('.drivePaneRow.selecionado').forEach((x) => x.classList.remove('selecionado'));
+        linha.classList.add('selecionado');
+      }));
+    }
+    linha.append(nome, meta, acoes);
+    fragmento.appendChild(linha);
+  }
+  lista.replaceChildren(fragmento);
+}
+
+function subirTransferencia(lado) {
+  const partes = transfNavegacao[lado].split('/').filter(Boolean);
+  partes.pop();
+  transfNavegacao[lado] = partes.join('/');
+  listarTransferencia(lado);
+}
+
+function usarPastaTransferencia(lado) {
+  $(transfPainel[lado].campo).value = transfNavegacao[lado];
+}
+
+$('btTransfOrigemPasta').onclick = () => usarPastaTransferencia('origem');
+$('btTransfDestinoPasta').onclick = () => usarPastaTransferencia('destino');
+$('btTransfOrigemListar').onclick = () => listarTransferencia('origem', $('btTransfOrigemListar'));
+$('btTransfDestinoListar').onclick = () => listarTransferencia('destino', $('btTransfDestinoListar'));
+$('btTransfOrigemAcima').onclick = () => subirTransferencia('origem');
+$('btTransfDestinoAcima').onclick = () => subirTransferencia('destino');
+$('transfOrigemRemote').onchange = () => { transfNavegacao.origem = ''; $('transfOrigemCaminho').value = ''; listarTransferencia('origem'); };
+$('transfDestinoRemote').onchange = () => { transfNavegacao.destino = ''; $('transfDestinoCaminho').value = ''; listarTransferencia('destino'); };
 async function listarDrive() {
   const remote = $('driveRemote').value;
   const caminho = $('drivePasta').value.trim();
@@ -2286,7 +3058,7 @@ async function listarDrive() {
   driveAtual = { remote, pasta: caminho, itens };
   const tab = $('driveTabela');
   tab.innerHTML = '';
-  if (!itens.length) { tab.innerHTML = renderVazioEstado('drives', 'Pasta vazia', 'Pasta vazia (ou sem permissão).'); return; }
+  if (!itens.length) { tab.replaceChildren(renderVazioEstado('drives', 'Pasta vazia', 'Pasta vazia (ou sem permissão).')); return; }
   for (const it of itens) {
     const row = document.createElement('div');
     row.className = 'linhaT';
@@ -2368,6 +3140,11 @@ $('btDriveTrocar').onclick = () => {
   const ca = $('transfOrigemCaminho').value;
   $('transfOrigemCaminho').value = $('transfDestinoCaminho').value;
   $('transfDestinoCaminho').value = ca;
+  const na = transfNavegacao.origem;
+  transfNavegacao.origem = transfNavegacao.destino;
+  transfNavegacao.destino = na;
+  listarTransferencia('origem');
+  listarTransferencia('destino');
 };
 
 // ---- mcp ----
@@ -2537,7 +3314,7 @@ $('btSobreDiag').onclick = async () => {
 };
 
 // ---------- exporta utilitários de UI para módulos externos (media-player.js) ----------
-window.__elidisk_ui = { toast, esc };
+window.__elidisk_ui = { toast, esc, manterFocoNoConteiner };
 
 api.aoMudarEstado(render);
 chamar(null, 'estado').then((s) => s && render(s));

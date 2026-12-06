@@ -36,7 +36,11 @@ impl IndexStore {
                 }
                 s
             }
-            Err(_) => Self { arquivos: Vec::new(), pastas: Vec::new(), versao: 1 },
+            Err(_) => Self {
+                arquivos: Vec::new(),
+                pastas: Vec::new(),
+                versao: 1,
+            },
         }
     }
 
@@ -49,18 +53,35 @@ impl IndexStore {
 
     /// Caminho físico do blob de um arquivo.
     pub fn caminho_blob(&self, pasta_dados: &str, arq: &Arquivo) -> PathBuf {
-        Self::pasta_storage(pasta_dados).join(&arq.blob)
+        Self::caminho_blob_por_nome(pasta_dados, &arq.blob, &arq.id)
+    }
+
+    /// Resolve apenas nomes de blob simples, sem permitir que um índice
+    /// corrompido use `..` para sair da pasta storage.
+    pub fn caminho_blob_por_nome(pasta_dados: &str, blob: &str, id: &str) -> PathBuf {
+        let nome = if Self::blob_nome_valido(blob) {
+            blob.to_string()
+        } else {
+            let id_seguro: String = id
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+                .take(80)
+                .collect();
+            format!("invalid-{}.bin", if id_seguro.is_empty() { "corrupto" } else { &id_seguro })
+        };
+        Self::pasta_storage(pasta_dados).join(nome)
+    }
+
+    fn blob_nome_valido(blob: &str) -> bool {
+        blob.strip_suffix(".bin")
+            .is_some_and(|stem| !stem.is_empty() && stem.bytes().all(|b| {
+                b.is_ascii_alphanumeric() || b == b'-' || b == b'_'
+            }))
     }
 
     pub fn por_caminho(&self, caminho: &str) -> Option<&Arquivo> {
         let c = normalizar_caminho_virtual(caminho);
         self.arquivos.iter().find(|a| a.caminho == c && !a.lixeira)
-    }
-
-    #[allow(dead_code)]
-    pub fn por_caminho_com_lixeira(&self, caminho: &str) -> Option<&Arquivo> {
-        let c = normalizar_caminho_virtual(caminho);
-        self.arquivos.iter().find(|a| a.caminho == c)
     }
 
     /// Arquivos filhos diretos de uma pasta virtual (sem lixeira).
@@ -75,7 +96,11 @@ impl IndexStore {
     /// Subpastas diretas (derivadas dos caminhos + pastas cadastradas), ordenadas.
     pub fn subpastas(&self, pasta: &str) -> Vec<String> {
         let pai = normalizar_caminho_virtual(pasta);
-        let prefixo = if pai == "/" { "/".to_string() } else { format!("{pai}/") };
+        let prefixo = if pai == "/" {
+            "/".to_string()
+        } else {
+            format!("{pai}/")
+        };
         let mut set = BTreeSet::new();
         for p in &self.pastas {
             if caminho_pai(&p.caminho) == pai {
@@ -105,12 +130,17 @@ impl IndexStore {
 
     pub fn existe_pasta(&self, pasta: &str) -> bool {
         let p = normalizar_caminho_virtual(pasta);
-        p == "/" || self.pastas.iter().any(|x| x.caminho == p) || !self.subpastas(&caminho_pai(&p)).is_empty() && self.subpastas(&caminho_pai(&p)).contains(&p)
+        p == "/"
+            || self.pastas.iter().any(|x| x.caminho == p)
+            || self.subpastas(&caminho_pai(&p)).contains(&p)
     }
 
     pub fn criar_pasta(&mut self, caminho: &str) -> bool {
         let c = normalizar_caminho_virtual(caminho);
-        if c == "/" || self.pastas.iter().any(|p| p.caminho == c) {
+        if c == "/"
+            || self.pastas.iter().any(|p| p.caminho == c)
+            || self.arquivos.iter().any(|a| !a.lixeira && a.caminho == c)
+        {
             return false;
         }
         // Cria ancestrais também (como mkdir -p).
@@ -130,14 +160,28 @@ impl IndexStore {
 
     /// Cadastra um arquivo novo a partir de um arquivo local (copia para o storage).
     /// Retorna o Arquivo criado/atualizado.
-    pub fn importar_local(&mut self, origem: &Path, caminho_virtual: &str, pasta_dados: &str) -> Result<Arquivo, String> {
+    pub fn importar_local(
+        &mut self,
+        origem: &Path,
+        caminho_virtual: &str,
+        pasta_dados: &str,
+    ) -> Result<Arquivo, String> {
         let caminho = normalizar_caminho_virtual(caminho_virtual);
         let nome = caminho.rsplit('/').next().unwrap_or("sem-nome").to_string();
-        let tamanho = std::fs::metadata(origem).map(|m| m.len()).map_err(|e| e.to_string())?;
+        let tamanho = std::fs::metadata(origem)
+            .map(|m| m.len())
+            .map_err(|e| e.to_string())?;
         let hash = hash_arquivo(origem);
 
-        if let Some(existente) = self.arquivos.iter_mut().find(|a| a.caminho == caminho && !a.lixeira) {
-            let blob_path = Self::pasta_storage(pasta_dados).join(&existente.blob);
+        if let Some(existente) = self
+            .arquivos
+            .iter_mut()
+            .find(|a| a.caminho == caminho && !a.lixeira)
+        {
+            if !Self::blob_nome_valido(&existente.blob) {
+                existente.blob = format!("{}.bin", crate::domain::novo_id("arq"));
+            }
+            let blob_path = Self::caminho_blob_por_nome(pasta_dados, &existente.blob, &existente.id);
             std::fs::copy(origem, &blob_path).map_err(|e| e.to_string())?;
             existente.tamanho = tamanho;
             existente.atualizado_ms = agora_ms();
@@ -148,19 +192,34 @@ impl IndexStore {
             return Ok(criado);
         }
 
-        let mut novo = Arquivo::novo(caminho.clone(), nome, tamanho, tipo_por_nome(&caminho), hash);
+        let mut novo = Arquivo::novo(
+            caminho.clone(),
+            nome,
+            tamanho,
+            tipo_por_nome(&caminho),
+            hash,
+        );
         let blob_path = self.caminho_blob(pasta_dados, &novo);
         let _ = std::fs::create_dir_all(Self::pasta_storage(pasta_dados));
         std::fs::copy(origem, &blob_path).map_err(|e| e.to_string())?;
-        novo.tamanho = std::fs::metadata(&blob_path).map(|m| m.len()).unwrap_or(tamanho);
+        novo.tamanho = std::fs::metadata(&blob_path)
+            .map(|m| m.len())
+            .unwrap_or(tamanho);
         self.arquivos.push(novo.clone());
         self.criar_pasta(&caminho_pai(&caminho));
-        let _ = novo; // nome/tipo já usados
-        Ok(self.arquivos.iter().find(|a| a.caminho == caminho).cloned().unwrap())
+        Ok(self
+            .arquivos
+            .iter()
+            .find(|a| a.caminho == caminho)
+            .cloned()
+            .unwrap())
     }
 
     pub fn mover_para_lixeira(&mut self, caminho: &str) -> bool {
         let c = normalizar_caminho_virtual(caminho);
+        if c == "/" {
+            return false;
+        }
         let mut mudou = false;
         for a in &mut self.arquivos {
             if a.caminho == c || a.caminho.starts_with(&format!("{c}/")) {
@@ -174,31 +233,74 @@ impl IndexStore {
 
     pub fn restaurar(&mut self, caminho: &str) -> bool {
         let c = normalizar_caminho_virtual(caminho);
-        let mut mudou = false;
-        for a in &mut self.arquivos {
-            if a.caminho == c {
-                a.lixeira = false;
-                mudou = true;
+        if c == "/" {
+            return false;
+        }
+        let prefixo = format!("{c}/");
+        let alvos: Vec<String> = self
+            .arquivos
+            .iter()
+            .filter(|a| a.lixeira && (a.caminho == c || a.caminho.starts_with(&prefixo)))
+            .map(|a| a.caminho.clone())
+            .collect();
+        if alvos.is_empty() {
+            return false;
+        }
+
+        // Não restaura parcialmente uma pasta se algum caminho já foi ocupado.
+        for alvo in &alvos {
+            let mut pai = caminho_pai(alvo);
+            while pai != "/" {
+                if self.arquivos.iter().any(|a| !a.lixeira && a.caminho == pai) {
+                    return false;
+                }
+                pai = caminho_pai(&pai);
+            }
+            if self
+                .arquivos
+                .iter()
+                .any(|a| !a.lixeira && a.caminho == *alvo)
+                || self.pastas.iter().any(|p| p.caminho == *alvo)
+            {
+                return false;
             }
         }
-        mudou
-    }
 
-    pub fn excluir_definitivo(&mut self, pasta_dados: &str, caminho: &str) -> bool {
-        let c = normalizar_caminho_virtual(caminho);
-        let mut blobs = Vec::new();
-        self.arquivos.retain(|a| {
-            if a.caminho == c {
-                blobs.push(a.blob.clone());
-                false
-            } else {
-                true
+        for a in &mut self.arquivos {
+            if alvos.iter().any(|alvo| alvo == &a.caminho) {
+                a.lixeira = false;
             }
-        });
-        for b in blobs {
-            let _ = std::fs::remove_file(Self::pasta_storage(pasta_dados).join(b));
+        }
+        let pais: Vec<String> = alvos.iter().map(|alvo| caminho_pai(alvo)).collect();
+        for pai in pais {
+            self.criar_pasta(&pai);
         }
         true
+    }
+
+    /// Remove pastas vazias em ordem de profundidade, preservando dados ativos.
+    pub fn remover_pastas_vazias(&mut self, caminhos: &[String]) -> bool {
+        let mut ordenados = caminhos.to_vec();
+        ordenados.sort_by_key(|c| std::cmp::Reverse(c.matches('/').count()));
+        let mut mudou = false;
+        for caminho in ordenados {
+            let c = normalizar_caminho_virtual(&caminho);
+            if c == "/"
+                || self.arquivos.iter().any(|a| {
+                    !a.lixeira && (a.caminho == c || a.caminho.starts_with(&format!("{c}/")))
+                })
+                || self
+                    .pastas
+                    .iter()
+                    .any(|p| p.caminho.starts_with(&format!("{c}/")))
+            {
+                continue;
+            }
+            let antes = self.pastas.len();
+            self.pastas.retain(|p| p.caminho != c);
+            mudou |= antes != self.pastas.len();
+        }
+        mudou
     }
 
     /// Renomeia um arquivo ou uma pasta inteira. Retorna o novo caminho.
@@ -209,15 +311,24 @@ impl IndexStore {
             return Err("Nome inválido: não use barras e não deixe vazio.".into());
         }
         let pai = caminho_pai(&c);
-        let novo = if pai == "/" { format!("/{nome}") } else { format!("{pai}/{nome}") };
+        let novo = if pai == "/" {
+            format!("/{nome}")
+        } else {
+            format!("{pai}/{nome}")
+        };
         if novo == c {
             return Ok(novo);
         }
-        if self.arquivos.iter().any(|a| a.caminho == novo) || self.pastas.iter().any(|p| p.caminho == novo) {
+        if self.arquivos.iter().any(|a| a.caminho == novo)
+            || self.pastas.iter().any(|p| p.caminho == novo)
+        {
             return Err(format!("Já existe um item chamado \"{nome}\"."));
         }
         let eh_pasta = self.pastas.iter().any(|p| p.caminho == c)
-            || self.arquivos.iter().any(|a| a.caminho.starts_with(&format!("{c}/")));
+            || self
+                .arquivos
+                .iter()
+                .any(|a| a.caminho.starts_with(&format!("{c}/")));
         if eh_pasta {
             let prefixo = format!("{c}/");
             let novo_prefixo = format!("{novo}/");
@@ -248,45 +359,6 @@ impl IndexStore {
         Ok(novo)
     }
 
-    /// Move um arquivo ou pasta para outra pasta virtual.
-    pub fn mover(&mut self, caminho: &str, destino_pasta: &str) -> Result<String, String> {
-        let c = normalizar_caminho_virtual(caminho);
-        let destino = normalizar_caminho_virtual(destino_pasta);
-        if destino == c || destino.starts_with(&format!("{c}/")) {
-            return Err("Não é possível mover uma pasta para dentro dela mesma.".into());
-        }
-        self.criar_pasta(&destino);
-        let nome = c.rsplit('/').next().unwrap_or("item").to_string();
-        let novo = if destino == "/" { format!("/{nome}") } else { format!("{destino}/{nome}") };
-        if novo == c {
-            return Ok(novo);
-        }
-        if self.arquivos.iter().any(|a| a.caminho == novo) || self.pastas.iter().any(|p| p.caminho == novo) {
-            return Err(format!("Já existe \"{nome}\" na pasta de destino."));
-        }
-        self.renomear(&c, &nome)?;
-        // renomear não muda o pai; faz a troca de prefixo completa.
-        let prefixo = format!("{c}/");
-        let novo_prefixo = format!("{novo}/");
-        for p in &mut self.pastas {
-            if p.caminho == c {
-                p.caminho = novo.clone();
-            } else if let Some(resto) = p.caminho.strip_prefix(&prefixo) {
-                p.caminho = format!("{novo_prefixo}{resto}");
-            }
-        }
-        for a in &mut self.arquivos {
-            if a.caminho == c {
-                a.caminho = novo.clone();
-                a.atualizado_ms = agora_ms();
-            } else if let Some(resto) = a.caminho.strip_prefix(&prefixo) {
-                a.caminho = format!("{novo_prefixo}{resto}");
-                a.atualizado_ms = agora_ms();
-            }
-        }
-        Ok(novo)
-    }
-
     /// Move um arquivo ou pasta para um caminho completo de destino (com
     /// nome possivelmente novo). Se `sobrescrever`, substitui o destino.
     /// Nunca move para dentro dela mesma nem sobre um ancestral dela.
@@ -304,7 +376,10 @@ impl IndexStore {
             || dest.starts_with(&format!("{c}/"))
             || c.starts_with(&format!("{dest}/"))
         {
-            return Err("Destino inválido: não é possível mover para dentro ou sobre a própria pasta.".into());
+            return Err(
+                "Destino inválido: não é possível mover para dentro ou sobre a própria pasta."
+                    .into(),
+            );
         }
         let nome_dest = dest.rsplit('/').next().unwrap_or("item").to_string();
         if self.existe_item(&dest) {
@@ -312,16 +387,18 @@ impl IndexStore {
                 return Err(format!("Já existe \"{nome_dest}\" no destino."));
             }
             let prefixo = format!("{dest}/");
-            let removidos: Vec<String> = self
+            let removidos: Vec<(String, String)> = self
                 .arquivos
                 .iter()
                 .filter(|a| a.caminho == dest || a.caminho.starts_with(&prefixo))
-                .map(|a| a.blob.clone())
+                .map(|a| (a.blob.clone(), a.id.clone()))
                 .collect();
-            self.arquivos.retain(|a| !(a.caminho == dest || a.caminho.starts_with(&prefixo)));
-            self.pastas.retain(|p| !(p.caminho == dest || p.caminho.starts_with(&prefixo)));
-            for b in removidos {
-                let _ = std::fs::remove_file(Self::pasta_storage(pasta_dados).join(b));
+            self.arquivos
+                .retain(|a| !(a.caminho == dest || a.caminho.starts_with(&prefixo)));
+            self.pastas
+                .retain(|p| !(p.caminho == dest || p.caminho.starts_with(&prefixo)));
+            for (blob, id) in removidos {
+                let _ = std::fs::remove_file(Self::caminho_blob_por_nome(pasta_dados, &blob, &id));
             }
         }
         self.criar_pasta(&caminho_pai(&dest));
@@ -351,16 +428,6 @@ impl IndexStore {
         Ok(dest)
     }
 
-    /// Copia um arquivo ou pasta (blobs inclusos) para outra pasta.
-    pub fn copiar(&mut self, caminho: &str, destino_pasta: &str, pasta_dados: &str) -> Result<Vec<String>, String> {
-        let c = normalizar_caminho_virtual(caminho);
-        let destino = normalizar_caminho_virtual(destino_pasta);
-        self.criar_pasta(&destino);
-        let nome = c.rsplit('/').next().unwrap_or("item").to_string();
-        let base = if destino == "/" { format!("/{nome}") } else { format!("{destino}/{nome}") };
-        self.copiar_base(&c, &base, pasta_dados, false)
-    }
-
     /// Copia um arquivo ou pasta para um caminho completo de destino
     /// (semântica do COPY do WebDAV). Se `sobrescrever`, substitui o destino.
     pub fn copiar_como(
@@ -379,34 +446,43 @@ impl IndexStore {
         self.copiar_base(&c, &destino, pasta_dados, sobrescrever)
     }
 
-    fn copiar_base(&mut self, c: &str, base: &str, pasta_dados: &str, sobrescrever: bool) -> Result<Vec<String>, String> {
+    fn copiar_base(
+        &mut self,
+        c: &str,
+        base: &str,
+        pasta_dados: &str,
+        sobrescrever: bool,
+    ) -> Result<Vec<String>, String> {
         if sobrescrever {
             // Remove (arquivos + blobs + pastas) o que já existe no destino.
             let prefixo = format!("{base}/");
-            let removidos: Vec<String> = self
+            let removidos: Vec<(String, String)> = self
                 .arquivos
                 .iter()
                 .filter(|a| a.caminho == base || a.caminho.starts_with(&prefixo))
-                .map(|a| a.blob.clone())
+                .map(|a| (a.blob.clone(), a.id.clone()))
                 .collect();
-            self.arquivos.retain(|a| !(a.caminho == base || a.caminho.starts_with(&prefixo)));
-            self.pastas.retain(|p| !(p.caminho == base || p.caminho.starts_with(&prefixo)));
-            for b in removidos {
-                let _ = std::fs::remove_file(Self::pasta_storage(pasta_dados).join(b));
+            self.arquivos
+                .retain(|a| !(a.caminho == base || a.caminho.starts_with(&prefixo)));
+            self.pastas
+                .retain(|p| !(p.caminho == base || p.caminho.starts_with(&prefixo)));
+            for (blob, id) in removidos {
+                let _ = std::fs::remove_file(Self::caminho_blob_por_nome(pasta_dados, &blob, &id));
             }
         }
         let mut criados = Vec::new();
 
-        let arquivos_origem: Vec<Arquivo> = if let Some(a) = self.arquivos.iter().find(|a| a.caminho == c && !a.lixeira) {
-            vec![a.clone()]
-        } else {
-            let prefixo = format!("{c}/");
-            self.arquivos
-                .iter()
-                .filter(|a| !a.lixeira && a.caminho.starts_with(&prefixo))
-                .cloned()
-                .collect()
-        };
+        let arquivos_origem: Vec<Arquivo> =
+            if let Some(a) = self.arquivos.iter().find(|a| a.caminho == c && !a.lixeira) {
+                vec![a.clone()]
+            } else {
+                let prefixo = format!("{c}/");
+                self.arquivos
+                    .iter()
+                    .filter(|a| !a.lixeira && a.caminho.starts_with(&prefixo))
+                    .cloned()
+                    .collect()
+            };
         if arquivos_origem.is_empty() {
             // pasta vazia: copia só a estrutura
             self.criar_pasta(base);
@@ -415,13 +491,20 @@ impl IndexStore {
 
         let _ = std::fs::create_dir_all(Self::pasta_storage(pasta_dados));
         for origem in arquivos_origem {
-            let resto = origem.caminho.strip_prefix(&format!("{c}/")).unwrap_or(&origem.nome);
+            let resto = origem
+                .caminho
+                .strip_prefix(&format!("{c}/"))
+                .unwrap_or(&origem.nome);
             let novo_caminho = if origem.caminho == c {
                 base.to_string()
             } else {
                 format!("{base}/{resto}")
             };
-            if self.arquivos.iter().any(|a| a.caminho == novo_caminho && !a.lixeira) {
+            if self
+                .arquivos
+                .iter()
+                .any(|a| a.caminho == novo_caminho && !a.lixeira)
+            {
                 return Err(format!("Já existe \"{novo_caminho}\" no destino."));
             }
             let mut novo = origem.clone();
@@ -431,8 +514,8 @@ impl IndexStore {
             novo.criado_ms = agora_ms();
             novo.atualizado_ms = agora_ms();
             novo.lixeira = false;
-            let de = Self::pasta_storage(pasta_dados).join(&origem.blob);
-            let para = Self::pasta_storage(pasta_dados).join(&novo.blob);
+            let de = Self::caminho_blob_por_nome(pasta_dados, &origem.blob, &origem.id);
+            let para = Self::caminho_blob_por_nome(pasta_dados, &novo.blob, &novo.id);
             if de.is_file() {
                 std::fs::copy(&de, &para).map_err(|e| format!("Falha ao copiar blob: {e}"))?;
             } else {
@@ -448,7 +531,11 @@ impl IndexStore {
     pub fn definir_tags(&mut self, caminho: &str, tags: Vec<String>) -> bool {
         let c = normalizar_caminho_virtual(caminho);
         if let Some(a) = self.arquivos.iter_mut().find(|a| a.caminho == c) {
-            a.tags = tags.into_iter().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect();
+            a.tags = tags
+                .into_iter()
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty())
+                .collect();
             a.atualizado_ms = agora_ms();
             return true;
         }
@@ -514,13 +601,19 @@ impl IndexStore {
                 achados.push((pontos, a));
             }
         }
-        achados.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.atualizado_ms.cmp(&a.1.atualizado_ms)));
+        achados.sort_by(|a, b| {
+            b.0.cmp(&a.0)
+                .then(b.1.atualizado_ms.cmp(&a.1.atualizado_ms))
+        });
         achados.into_iter().map(|(_, a)| a).collect()
     }
 
     /// Joga uma pasta inteira (com conteúdo) na lixeira.
     pub fn pasta_para_lixeira(&mut self, caminho: &str) -> bool {
         let c = normalizar_caminho_virtual(caminho);
+        if c == "/" {
+            return false;
+        }
         let prefixo = format!("{c}/");
         let mut mudou = false;
         for a in &mut self.arquivos {
@@ -532,8 +625,10 @@ impl IndexStore {
                 }
             }
         }
-        self.pastas.retain(|p| p.caminho != c && !p.caminho.starts_with(&prefixo));
-        mudou
+        let pastas_antes = self.pastas.len();
+        self.pastas
+            .retain(|p| p.caminho != c && !p.caminho.starts_with(&prefixo));
+        mudou || pastas_antes != self.pastas.len()
     }
 
     pub fn esvaziar_lixeira(&mut self, pasta_dados: &str) -> usize {
@@ -541,32 +636,16 @@ impl IndexStore {
         let antes = self.arquivos.len();
         self.arquivos.retain(|a| {
             if a.lixeira {
-                blobs.push(a.blob.clone());
+                blobs.push((a.blob.clone(), a.id.clone()));
                 false
             } else {
                 true
             }
         });
-        for b in blobs {
-            let _ = std::fs::remove_file(Self::pasta_storage(pasta_dados).join(b));
+        for (blob, id) in blobs {
+            let _ = std::fs::remove_file(Self::caminho_blob_por_nome(pasta_dados, &blob, &id));
         }
         antes - self.arquivos.len()
-    }
-
-    /// Estatísticas rápidas para o painel.
-    pub fn total_bytes(&self) -> u64 {
-        self.arquivos.iter().filter(|a| !a.lixeira).map(|a| a.tamanho).sum()
-    }
-
-    pub fn na_lixeira(&self) -> Vec<&Arquivo> {
-        self.arquivos.iter().filter(|a| a.lixeira).collect()
-    }
-
-    pub fn recentes(&self, limite: usize) -> Vec<&Arquivo> {
-        let mut v: Vec<&Arquivo> = self.arquivos.iter().filter(|a| !a.lixeira).collect();
-        v.sort_by(|a, b| b.atualizado_ms.cmp(&a.atualizado_ms));
-        v.truncate(limite);
-        v
     }
 }
 
@@ -603,6 +682,9 @@ mod testes {
         s.criar_pasta("/Fotos/2026");
         assert!(s.subpastas("/").contains(&"/Fotos".to_string()));
         assert!(s.subpastas("/Fotos").contains(&"/Fotos/2026".to_string()));
-        assert_eq!(crate::domain::caminho_pai("/Fotos/2026/a.jpg"), "/Fotos/2026");
+        assert_eq!(
+            crate::domain::caminho_pai("/Fotos/2026/a.jpg"),
+            "/Fotos/2026"
+        );
     }
 }

@@ -24,10 +24,13 @@ use wry::WebViewBuilder;
 
 use app::Backend;
 
-const INTERVALO_ESTADO: Duration = Duration::from_millis(400);
+const INTERVALO_TICK: Duration = Duration::from_millis(400);
+const INTERVALO_ESTADO: Duration = Duration::from_millis(1_000);
+const LIMITE_IPC_BYTES: usize = 36 * 1024 * 1024;
 
 pub enum UserEvent {
     Ipc(String),
+    IpcGrande(u64),
     /// Ação escolhida no menu da bandeja (abrir, unidade, montar, desmontar, sair).
     Bandeja(String),
     /// Clique no ícone da bandeja.
@@ -41,9 +44,11 @@ struct Shell {
     backend: Backend,
     bandeja: Option<bandeja::Bandeja>,
     proxy: EventLoopProxy<UserEvent>,
+    ultimo_tick: Instant,
     ultimo_push: Instant,
     ultimo_estado: String,
     iniciar_oculto: bool,
+    oculta_bandeja: bool,
     encerrando: bool,
 }
 
@@ -55,9 +60,11 @@ impl Shell {
             backend: Backend::novo(),
             bandeja: None,
             proxy,
+            ultimo_tick: Instant::now() - INTERVALO_TICK,
             ultimo_push: Instant::now() - INTERVALO_ESTADO,
             ultimo_estado: String::new(),
             iniciar_oculto,
+            oculta_bandeja: false,
             encerrando: false,
         }
     }
@@ -97,15 +104,22 @@ impl Shell {
 
     fn mostrar_janela(&mut self) {
         if let Some(janela) = &self.janela {
+            janela.set_minimized(false);
             janela.set_visible(true);
             janela.focus_window();
         }
+        self.oculta_bandeja = false;
     }
 
     /// Fecha a janela e continua na bandeja (como o original). Na primeira
     /// vez, mostra antes o aviso do design system dentro da própria janela;
     /// ao confirmar, a UI chama `ocultarJanela` e só então escondemos.
     fn ocultar_para_bandeja(&mut self) {
+        if self.bandeja.is_none() {
+            self.mostrar_janela();
+            self.avaliar("window.__avisoTray && window.__avisoTray('A bandeja do sistema não está disponível. O EliDisk continuará aberto.');");
+            return;
+        }
         if !self.backend.config.tray_dica {
             self.backend.config.tray_dica = true;
             self.backend.config.salvar();
@@ -118,15 +132,33 @@ impl Shell {
     }
 
     /// Esconde a janela de verdade (chamado pelo DS ou direto nos próximos fechamentos).
-    fn executar_ocultar(&mut self) {
+    fn executar_ocultar(&mut self) -> bool {
+        if self.encerrando || self.oculta_bandeja {
+            return true;
+        }
+        if self.bandeja.is_none() {
+            self.mostrar_janela();
+            self.avaliar("window.__avisoTray && window.__avisoTray('A bandeja do sistema não está disponível. O EliDisk continuará aberto.');");
+            return false;
+        }
         self.backend.log("info", "app", "Janela oculta na bandeja (a unidade segue montada).");
         if let Some(janela) = &self.janela {
             janela.set_visible(false);
         }
-        if !self.backend.config.site_aberto {
-            self.backend.config.site_aberto = true;
-            self.backend.config.salvar();
-            abrir_url("https://telegram.org");
+        self.oculta_bandeja = self.janela.is_some();
+        self.oculta_bandeja
+    }
+
+    fn minimizar_para_bandeja(&mut self) {
+        if self.encerrando || self.oculta_bandeja {
+            return;
+        }
+        if self.bandeja.is_some() {
+            let _ = self.executar_ocultar();
+        } else if let Some(janela) = &self.janela {
+            janela.set_minimized(false);
+            janela.set_visible(true);
+            self.avaliar("window.__avisoTray && window.__avisoTray('A bandeja do sistema não está disponível. O EliDisk continuará aberto.');");
         }
     }
 
@@ -190,8 +222,15 @@ impl Shell {
 
         // Comandos da casca: as janelas do design system pedem estas ações.
         if cmd == "ocultarJanela" {
-            self.executar_ocultar();
-            self.responder_ipc(id, json!({ "ok": true, "data": true }));
+            let ocultou = self.executar_ocultar();
+            self.responder_ipc(
+                id,
+                if ocultou {
+                    json!({ "ok": true, "data": true })
+                } else {
+                    json!({ "ok": false, "error": "A bandeja do sistema não está disponível." })
+                },
+            );
             return;
         }
         if cmd == "sairApp" {
@@ -239,24 +278,32 @@ impl ApplicationHandler<UserEvent> for Shell {
         let webview = WebViewBuilder::new()
             .with_html(html)
             .with_background_color((7, 11, 18, 255))
-            // Permite a navegação inicial (about:blank/data:) usada pelo
-            // with_html, mas bloqueia sites externos (links abrem no navegador).
-            .with_navigation_handler(|url| {
-                !(url.starts_with("http://") || url.starts_with("https://"))
-            })
+            // O HTML do app é carregado por `with_html` (origem null). Não
+            // permita que a WebView navegue para file:, javascript: ou sites;
+            // links externos passam pela API e são abertos pelo sistema.
+            .with_navigation_handler(|url| url == "about:blank")
             .with_ipc_handler(move |pedido| {
-                let _ = proxy.send_event(UserEvent::Ipc(pedido.body().clone()));
+                let body = pedido.body();
+                if body.len() > LIMITE_IPC_BYTES {
+                    if let Some(id) = id_mensagem_ipc(body) {
+                        let _ = proxy.send_event(UserEvent::IpcGrande(id));
+                    }
+                    return;
+                }
+                let _ = proxy.send_event(UserEvent::Ipc(body.to_string()));
             })
             .build(&janela);
 
         match webview {
             Ok(w) => {
                 self.webview = Some(w);
-                self.janela = Some(janela);
                 self.bandeja = bandeja::Bandeja::criar();
                 if self.bandeja.is_none() {
                     self.backend.log("erro", "app", "Ícone da bandeja não criado — fechar a janela encerra o EliDisk.");
+                    janela.set_visible(true);
+                    self.oculta_bandeja = false;
                 }
+                self.janela = Some(janela);
                 self.push_estado();
             }
             Err(e) => {
@@ -269,6 +316,10 @@ impl ApplicationHandler<UserEvent> for Shell {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, evento: UserEvent) {
         match evento {
             UserEvent::Ipc(mensagem) => self.tratar_ipc(&mensagem, event_loop),
+            UserEvent::IpcGrande(id) => self.responder_ipc(
+                id,
+                json!({ "ok": false, "error": "A solicitação excede o limite de 36 MiB." }),
+            ),
             UserEvent::Bandeja(acao) => self.tratar_bandeja(&acao, event_loop),
             UserEvent::BandejaClique => self.mostrar_janela(),
         }
@@ -290,17 +341,26 @@ impl ApplicationHandler<UserEvent> for Shell {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.ultimo_tick.elapsed() >= INTERVALO_TICK {
+            self.ultimo_tick = Instant::now();
+            self.backend.tick();
+        }
+        if !self.oculta_bandeja
+            && self
+                .janela
+                .as_ref()
+                .and_then(|janela| janela.is_minimized())
+                .unwrap_or(false)
+        {
+            self.minimizar_para_bandeja();
+        }
         if self.ultimo_push.elapsed() >= INTERVALO_ESTADO {
             self.ultimo_push = Instant::now();
-            self.backend.tick();
             self.push_estado();
         }
-        event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + INTERVALO_ESTADO));
+        event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + INTERVALO_TICK));
     }
 
-    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
-        self.backend.shutdown();
-    }
 }
 
 // ---------- instância única ----------
@@ -422,6 +482,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let iniciar_oculto = args.iter().any(|a| a == "--oculto");
     let mut shell = Shell::new(proxy, iniciar_oculto);
     event_loop.run_app(&mut shell)?;
+    drop(shell); // Backend::drop executa o shutdown uma única vez.
     drop(guarda);
     Ok(())
 }
@@ -438,14 +499,11 @@ fn abrir_caminho(caminho: &str) {
     let _ = cmd.spawn();
 }
 
-fn abrir_url(url: &str) {
-    use std::process::Command;
-    let mut cmd = Command::new("cmd");
-    cmd.args(["/C", "start", "", url]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
+fn id_mensagem_ipc(body: &str) -> Option<u64> {
+    let restante = body.strip_prefix("{\"id\":")?;
+    let tamanho = restante.bytes().take_while(u8::is_ascii_digit).count();
+    if tamanho == 0 || tamanho > 20 {
+        return None;
     }
-    let _ = cmd.spawn();
+    restante.get(..tamanho)?.parse().ok()
 }

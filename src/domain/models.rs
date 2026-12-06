@@ -39,7 +39,13 @@ fn origem_padrao() -> String {
 }
 
 impl Arquivo {
-    pub fn novo(caminho: String, nome: String, tamanho: u64, tipo: String, hash_simples: String) -> Self {
+    pub fn novo(
+        caminho: String,
+        nome: String,
+        tamanho: u64,
+        tipo: String,
+        hash_simples: String,
+    ) -> Self {
         let id = novo_id("arq");
         let agora = agora_ms();
         Self {
@@ -72,7 +78,11 @@ pub struct Pasta {
 
 impl Pasta {
     pub fn nova(caminho: String) -> Self {
-        Self { caminho, criada_ms: agora_ms(), favorita: false }
+        Self {
+            caminho,
+            criada_ms: agora_ms(),
+            favorita: false,
+        }
     }
 }
 
@@ -88,20 +98,6 @@ pub struct PastaSync {
     pub habilitada: bool,
     pub ultima_sync_ms: u64,
     pub arquivos_sync: u64,
-}
-
-impl PastaSync {
-    pub fn nova(nome: String, caminho_local: String, destino_virtual: String) -> Self {
-        Self {
-            id: novo_id("pst"),
-            nome,
-            caminho_local,
-            destino_virtual,
-            habilitada: true,
-            ultima_sync_ms: 0,
-            arquivos_sync: 0,
-        }
-    }
 }
 
 /// Conta de Telegram cadastrada (multi-conta).
@@ -206,7 +202,9 @@ pub fn tipo_por_nome(nome: &str) -> String {
         "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "svg" => "imagem",
         "mp4" | "mkv" | "avi" | "mov" | "webm" => "video",
         "mp3" | "wav" | "flac" | "ogg" => "audio",
-        "pdf" | "doc" | "docx" | "txt" | "md" | "xls" | "xlsx" | "csv" | "ppt" | "pptx" => "documento",
+        "pdf" | "doc" | "docx" | "txt" | "md" | "xls" | "xlsx" | "csv" | "ppt" | "pptx" => {
+            "documento"
+        }
         _ => "arquivo",
     }
     .to_string()

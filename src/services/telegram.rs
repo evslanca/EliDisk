@@ -16,7 +16,8 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 
 use super::transferencia::{
-    atualizar, caminho_parcial, pode_iniciar, PedidoTransferencia, ProgressoTransferencia,
+    atualizar, caminho_parcial, limitar_historico, pode_iniciar, PedidoTransferencia,
+    ProgressoTransferencia,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,15 +30,6 @@ pub enum EstadoLogin {
 }
 
 impl EstadoLogin {
-    pub fn como_texto(&self) -> &'static str {
-        match self {
-            EstadoLogin::Desconectado => "Desconectado",
-            EstadoLogin::AguardandoCodigo => "Aguardando código",
-            EstadoLogin::AguardandoSenha => "Aguardando senha (2FA)",
-            EstadoLogin::AguardandoQr => "Aguardando QR",
-            EstadoLogin::Conectado => "Conectado",
-        }
-    }
     pub fn conectado(&self) -> bool {
         *self == EstadoLogin::Conectado
     }
@@ -51,6 +43,7 @@ pub struct Conversa {
     pub mensagens: u64,
 }
 
+#[allow(dead_code)] // DTO da fronteira MTProto; o fluxo de canais ainda não é exposto pela UI.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MensagemCanal {
     pub id: i32,
@@ -85,7 +78,6 @@ pub trait TelegramService {
     fn cancelar_qr(&mut self);
     fn sair(&mut self);
     fn conversas(&self) -> Vec<Conversa>;
-    fn usuario_texto(&self) -> String;
 
     // ---------- transferências reais em chunks (item 2) ----------
     /// Inicia um envio/recebimento em segundo plano. O progresso é lido por
@@ -108,21 +100,29 @@ pub trait TelegramService {
 
     // ---------- pastas = canais privados (item 3) ----------
     /// Cria um canal privado para a pasta (retorna ID do canal).
+    #[allow(dead_code)] // Capacidade preservada para o fluxo de pastas por canal.
     fn criar_canal(&mut self, titulo: &str) -> Result<String, String> {
         let _ = titulo;
         Err("Canais reais exigem MTProto.".to_string())
     }
     /// Lista diálogos que podem servir de pasta/canal.
+    #[allow(dead_code)]
     fn listar_canais(&self) -> Vec<Conversa> {
         self.conversas()
     }
     /// Obtém mensagens de um canal (para sincronizar arquivos).
+    #[allow(dead_code)]
     fn mensagens_canal(&self, canal_id: &str, limite: usize) -> Result<Vec<MensagemCanal>, String> {
         let _ = (canal_id, limite);
         Err("Canais reais exigem MTProto.".to_string())
     }
     /// Envia arquivo para um canal específico (diferente de "salvas").
-    fn enviar_para_canal(&mut self, canal_id: &str, pedido: PedidoTransferencia) -> Result<(), String> {
+    #[allow(dead_code)]
+    fn enviar_para_canal(
+        &mut self,
+        canal_id: &str,
+        pedido: PedidoTransferencia,
+    ) -> Result<(), String> {
         let _ = (canal_id, pedido);
         Err("Canais reais exigem MTProto.".to_string())
     }
@@ -161,7 +161,9 @@ impl TelegramService for TelegramMock {
     fn iniciar_codigo(&mut self, telefone: &str) -> Result<(), String> {
         let t = telefone.trim();
         if t.len() < 8 || !t.starts_with('+') {
-            return Err("Informe o telefone no formato internacional, ex.: +5511999999999".to_string());
+            return Err(
+                "Informe o telefone no formato internacional, ex.: +5511999999999".to_string(),
+            );
         }
         self.telefone = t.to_string();
         self.estado = EstadoLogin::AguardandoCodigo;
@@ -228,23 +230,55 @@ impl TelegramService for TelegramMock {
 
     fn conversas(&self) -> Vec<Conversa> {
         vec![
-            Conversa { id: "salvas".into(), titulo: "Mensagens salvas".into(), tipo: "salvas".into(), mensagens: 0 },
-            Conversa { id: "fotos".into(), titulo: "Fotos".into(), tipo: "grupo".into(), mensagens: 0 },
-            Conversa { id: "videos".into(), titulo: "Vídeos".into(), tipo: "grupo".into(), mensagens: 0 },
-            Conversa { id: "documentos".into(), titulo: "Documentos".into(), tipo: "grupo".into(), mensagens: 0 },
-            Conversa { id: "musicas".into(), titulo: "Músicas".into(), tipo: "grupo".into(), mensagens: 0 },
-            Conversa { id: "elidisk".into(), titulo: "EliDisk".into(), tipo: "canal".into(), mensagens: 0 },
-            Conversa { id: "backup".into(), titulo: "Backup do celular".into(), tipo: "canal".into(), mensagens: 0 },
-            Conversa { id: "equipe".into(), titulo: "Equipe".into(), tipo: "grupo".into(), mensagens: 0 },
+            Conversa {
+                id: "salvas".into(),
+                titulo: "Mensagens salvas".into(),
+                tipo: "salvas".into(),
+                mensagens: 0,
+            },
+            Conversa {
+                id: "fotos".into(),
+                titulo: "Fotos".into(),
+                tipo: "grupo".into(),
+                mensagens: 0,
+            },
+            Conversa {
+                id: "videos".into(),
+                titulo: "Vídeos".into(),
+                tipo: "grupo".into(),
+                mensagens: 0,
+            },
+            Conversa {
+                id: "documentos".into(),
+                titulo: "Documentos".into(),
+                tipo: "grupo".into(),
+                mensagens: 0,
+            },
+            Conversa {
+                id: "musicas".into(),
+                titulo: "Músicas".into(),
+                tipo: "grupo".into(),
+                mensagens: 0,
+            },
+            Conversa {
+                id: "elidisk".into(),
+                titulo: "EliDisk".into(),
+                tipo: "canal".into(),
+                mensagens: 0,
+            },
+            Conversa {
+                id: "backup".into(),
+                titulo: "Backup do celular".into(),
+                tipo: "canal".into(),
+                mensagens: 0,
+            },
+            Conversa {
+                id: "equipe".into(),
+                titulo: "Equipe".into(),
+                tipo: "grupo".into(),
+                mensagens: 0,
+            },
         ]
-    }
-
-    fn usuario_texto(&self) -> String {
-        if self.telefone.is_empty() {
-            "Modo demonstração".to_string()
-        } else {
-            format!("{} (mock)", self.telefone)
-        }
     }
 
     fn transferir_iniciar(&mut self, pedido: PedidoTransferencia) -> Result<(), String> {
@@ -254,12 +288,19 @@ impl TelegramService for TelegramMock {
         if !pode_iniciar(&self.transferencias, &pedido.direcao) {
             return Err(format!(
                 "Limite de {} simultâneas atingido. Aguarde uma terminar.",
-                if pedido.direcao == "enviar" { "uploads" } else { "downloads" }
+                if pedido.direcao == "enviar" {
+                    "uploads"
+                } else {
+                    "downloads"
+                }
             ));
         }
         // Evita duplicar o mesmo job em andamento.
         if let Ok(lista) = self.transferencias.lock() {
-            if lista.iter().any(|p| p.id == pedido.id && p.status == "rodando") {
+            if lista
+                .iter()
+                .any(|p| p.id == pedido.id && p.status == "rodando")
+            {
                 return Ok(());
             }
         }
@@ -272,6 +313,7 @@ impl TelegramService for TelegramMock {
             lista.push(ProgressoTransferencia::novo(&pedido));
         }
         let lista = self.transferencias.clone();
+        let cancelamentos_thread = self.cancelamentos.clone();
         let pedido_thread = pedido.clone();
         std::thread::spawn(move || {
             let resultado = if pedido_thread.direcao == "enviar" {
@@ -279,6 +321,9 @@ impl TelegramService for TelegramMock {
             } else {
                 simular_recebimento(&pedido_thread, &lista, &flag)
             };
+            if let Ok(mut mapa) = cancelamentos_thread.lock() {
+                mapa.remove(&pedido_thread.id);
+            }
             match resultado {
                 Ok(msg_id) => atualizar(&lista, &pedido_thread.id, |p| {
                     p.status = "concluida".into();
@@ -298,6 +343,7 @@ impl TelegramService for TelegramMock {
                     p.mensagem = e;
                 }),
             }
+            limitar_historico(&lista);
         });
         Ok(())
     }
@@ -327,7 +373,7 @@ impl TelegramService for TelegramMock {
     }
 
     // ---------- pastas = canais privados (item 3) - mock ----------
-    fn criar_canal(&mut self, titulo: &str) -> Result<String, String> {
+    fn criar_canal(&mut self, _titulo: &str) -> Result<String, String> {
         if !self.estado.conectado() {
             return Err("Conecte-se ao Telegram primeiro.".to_string());
         }
@@ -341,7 +387,11 @@ impl TelegramService for TelegramMock {
         self.conversas()
     }
 
-    fn mensagens_canal(&self, canal_id: &str, limite: usize) -> Result<Vec<MensagemCanal>, String> {
+    fn mensagens_canal(
+        &self,
+        _canal_id: &str,
+        limite: usize,
+    ) -> Result<Vec<MensagemCanal>, String> {
         if !self.estado.conectado() {
             return Err("Conecte-se ao Telegram primeiro.".to_string());
         }
@@ -361,7 +411,11 @@ impl TelegramService for TelegramMock {
         Ok(msgs)
     }
 
-    fn enviar_para_canal(&mut self, canal_id: &str, pedido: PedidoTransferencia) -> Result<(), String> {
+    fn enviar_para_canal(
+        &mut self,
+        canal_id: &str,
+        pedido: PedidoTransferencia,
+    ) -> Result<(), String> {
         if !self.estado.conectado() {
             return Err("Conecte-se ao Telegram primeiro.".to_string());
         }
@@ -387,7 +441,9 @@ fn simular_envio(
         if flag.load(Ordering::SeqCst) {
             return Err("CANCELADO".into());
         }
-        let n = f.read(&mut buf).map_err(|e| format!("Falha ao ler o arquivo: {e}"))?;
+        let n = f
+            .read(&mut buf)
+            .map_err(|e| format!("Falha ao ler o arquivo: {e}"))?;
         if n == 0 {
             break;
         }

@@ -31,8 +31,8 @@ use serde_json::{json, Value};
 
 use super::telegram::{Conversa, EstadoLogin, MensagemCanal, TelegramService};
 use super::transferencia::{
-    atualizar, caminho_diario, caminho_parcial, id_arquivo_aleatorio, DiarioEnvio,
-    PedidoTransferencia, ProgressoTransferencia, TAMANHO_CHUNK, pode_iniciar,
+    atualizar, caminho_diario, caminho_parcial, id_arquivo_aleatorio, limitar_historico,
+    pode_iniciar, DiarioEnvio, PedidoTransferencia, ProgressoTransferencia, TAMANHO_CHUNK,
 };
 
 // ---------------------------------------------------------------------------
@@ -185,7 +185,10 @@ impl Session for SessaoArquivo {
                 UpdateState::Secondary { qts } => dados.updates_state.qts = qts,
                 UpdateState::Channel { id, pts } => {
                     dados.updates_state.channels.retain(|c| c.id != id);
-                    dados.updates_state.channels.push(grammers_session::types::ChannelState { id, pts });
+                    dados
+                        .updates_state
+                        .channels
+                        .push(grammers_session::types::ChannelState { id, pts });
                 }
             }
             Ok(())
@@ -252,7 +255,9 @@ impl TelegramGrammers {
         let session = std::sync::Arc::new(SessaoArquivo::carregar(&self.session_path));
         let pool = SenderPool::new(session.clone(), self.api_id);
         let client = Client::new(pool.handle.clone());
-        let SenderPool { runner, updates, .. } = pool;
+        let SenderPool {
+            runner, updates, ..
+        } = pool;
         let mut updates_rx = updates;
         self.runtime.spawn(runner.run());
         self.runtime.spawn(async move {
@@ -288,7 +293,9 @@ impl TelegramService for TelegramGrammers {
     fn iniciar_codigo(&mut self, telefone: &str) -> Result<(), String> {
         let t = telefone.trim().to_string();
         if t.len() < 8 || !t.starts_with('+') {
-            return Err("Informe o telefone no formato internacional, ex.: +5511999999999".to_string());
+            return Err(
+                "Informe o telefone no formato internacional, ex.: +5511999999999".to_string(),
+            );
         }
         let client = self.garantir_cliente()?;
         let api_hash = self.api_hash.clone();
@@ -363,7 +370,10 @@ impl TelegramService for TelegramGrammers {
         };
         let client = self.garantir_cliente()?;
         let senha_bytes = senha.as_bytes().to_vec();
-        match self.runtime.block_on(client.check_password(pt, senha_bytes)) {
+        match self
+            .runtime
+            .block_on(client.check_password(pt, senha_bytes))
+        {
             Ok(_user) => {
                 self.estado = EstadoLogin::Conectado;
                 Ok(())
@@ -377,7 +387,9 @@ impl TelegramService for TelegramGrammers {
                 Err("O Telegram ainda exige a senha de duas etapas.".to_string())
             }
             Err(SignInError::InvalidCode) => Err("Código inválido.".to_string()),
-            Err(SignInError::SignUpRequired) => Err("Cadastro necessário no app oficial.".to_string()),
+            Err(SignInError::SignUpRequired) => {
+                Err("Cadastro necessário no app oficial.".to_string())
+            }
             Err(SignInError::Other(e)) => Err(Self::traduzir_invocacao(&e)),
         }
     }
@@ -489,14 +501,6 @@ impl TelegramService for TelegramGrammers {
         }
     }
 
-    fn usuario_texto(&self) -> String {
-        if self.telefone.is_empty() {
-            "Conectado (MTProto)".to_string()
-        } else {
-            format!("{} (MTProto)", self.telefone)
-        }
-    }
-
     // ---------- pastas = canais privados (item 3) ----------
     fn criar_canal(&mut self, titulo: &str) -> Result<String, String> {
         if !self.estado.conectado() {
@@ -507,7 +511,7 @@ impl TelegramService for TelegramGrammers {
         let titulo_owned = titulo.to_string();
         let resultado = handle.block_on(async move {
             let req = tl::functions::channels::CreateChannel {
-                broadcast: true,   // canal (broadcast), não megagrupo
+                broadcast: true, // canal (broadcast), não megagrupo
                 megagroup: false,
                 for_import: false,
                 forum: false,
@@ -517,7 +521,9 @@ impl TelegramService for TelegramGrammers {
                 address: None,
                 ttl_period: None,
             };
-            let resp = client.invoke(&req).await
+            let resp = client
+                .invoke(&req)
+                .await
                 .map_err(|e| format!("Falha ao criar canal: {e}"))?;
             // O ID do canal está no updates (chats) - match em todas as variantes
             let chats = match resp {
@@ -554,7 +560,11 @@ impl TelegramService for TelegramGrammers {
                 match peer {
                     grammers_client::peer::Peer::Channel(c) => {
                         // Inclui canais (broadcast) e megagrupos
-                        let tipo = if c.raw.broadcast { "canal" } else { "megagrupo" };
+                        let tipo = if c.raw.broadcast {
+                            "canal"
+                        } else {
+                            "megagrupo"
+                        };
                         canais.push(Conversa {
                             id: c.id().to_string(),
                             titulo: c.title().to_string(),
@@ -590,7 +600,10 @@ impl TelegramService for TelegramGrammers {
             return Err("Conecte-se ao Telegram primeiro.".to_string());
         }
         let client = self.garantir_cliente()?;
-        let canal_id_parsed: i64 = canal_id.parse().map_err(|_| "ID do canal inválido".to_string())?;
+        let canal_id = canal_id
+            .parse::<i64>()
+            .map_err(|_| "ID do canal inválido".to_string())?
+            .to_string();
         let handle = self.runtime.handle().clone();
         handle.block_on(async move {
             // Primeiro, encontra o PeerRef do canal iterando dialogs
@@ -609,20 +622,28 @@ impl TelegramService for TelegramGrammers {
                 Some(Some(pr)) => pr,
                 _ => return Err("Canal não encontrado ou sem acesso.".to_string()),
             };
-            
+
             let mut msgs = Vec::new();
             let mut iter = client.iter_messages(peer_ref);
             let mut count = 0;
             while let Some(msg) = iter.next().await.ok().flatten() {
-                if count >= limite { break; }
+                if count >= limite {
+                    break;
+                }
                 if let Some(media) = msg.media() {
                     // Match no enum Media para extrair Document
                     if let grammers_client::media::Media::Document(doc) = media {
-                        let nome = doc.name().map(|s| s.to_string()).unwrap_or_else(|| format!("arquivo_{}.bin", msg.id()));
+                        let nome = doc
+                            .name()
+                            .map(|s| s.to_string())
+                            .unwrap_or_else(|| format!("arquivo_{}.bin", msg.id()));
                         // date() retorna Timestamp, usamos as_second() para pegar segundos
                         let data_ms = (msg.date().as_second() as u64) * 1000;
                         let tamanho = doc.size().unwrap_or(0) as u64;
-                        let mime = doc.mime_type().unwrap_or("application/octet-stream").to_string();
+                        let mime = doc
+                            .mime_type()
+                            .unwrap_or("application/octet-stream")
+                            .to_string();
                         msgs.push(MensagemCanal {
                             id: msg.id(),
                             data_ms,
@@ -640,7 +661,11 @@ impl TelegramService for TelegramGrammers {
         })
     }
 
-    fn enviar_para_canal(&mut self, canal_id: &str, pedido: PedidoTransferencia) -> Result<(), String> {
+    fn enviar_para_canal(
+        &mut self,
+        canal_id: &str,
+        pedido: PedidoTransferencia,
+    ) -> Result<(), String> {
         if !self.estado.conectado() {
             return Err("Conecte-se ao Telegram primeiro.".to_string());
         }
@@ -661,12 +686,19 @@ impl TelegramService for TelegramGrammers {
         if !pode_iniciar(&self.transferencias, &pedido.direcao) {
             return Err(format!(
                 "Limite de {} simultâneas atingido. Aguarde uma terminar.",
-                if pedido.direcao == "enviar" { "uploads" } else { "downloads" }
+                if pedido.direcao == "enviar" {
+                    "uploads"
+                } else {
+                    "downloads"
+                }
             ));
         }
         let client = self.garantir_cliente()?;
         if let Ok(lista) = self.transferencias.lock() {
-            if lista.iter().any(|p| p.id == pedido.id && p.status == "rodando") {
+            if lista
+                .iter()
+                .any(|p| p.id == pedido.id && p.status == "rodando")
+            {
                 return Ok(());
             }
         }
@@ -678,21 +710,20 @@ impl TelegramService for TelegramGrammers {
             lista.retain(|p| p.id != pedido.id);
             lista.push(ProgressoTransferencia::novo(&pedido));
         }
-        let handle = self.runtime.handle().clone();
         let lista = self.transferencias.clone();
+        let cancelamentos_thread = self.cancelamentos.clone();
         let pedido_thread = pedido.clone();
         let flag_thread = flag.clone();
-        // Thread própria + runtime tokio: o laço da UI nunca bloqueia.
-        std::thread::spawn(move || {
-            let lista_job = lista.clone();
-            let pedido_async = pedido_thread.clone();
-            let resultado = handle.block_on(async move {
-                if pedido_async.direcao == "enviar" {
-                    enviar_para_telegram(&client, &pedido_async, &lista_job, &flag_thread).await
-                } else {
-                    baixar_do_telegram(&client, &pedido_async, &lista_job, &flag_thread).await
-                }
-            });
+        // Job assíncrono no runtime do adapter: evita criar uma thread de SO por transferência.
+        let _ = self.runtime.spawn(async move {
+            let resultado = if pedido_thread.direcao == "enviar" {
+                enviar_para_telegram(&client, &pedido_thread, &lista, &flag_thread).await
+            } else {
+                baixar_do_telegram(&client, &pedido_thread, &lista, &flag_thread).await
+            };
+            if let Ok(mut mapa) = cancelamentos_thread.lock() {
+                mapa.remove(&pedido_thread.id);
+            }
             match resultado {
                 Ok(msg_id) => atualizar(&lista, &pedido_thread.id, |p| {
                     p.status = "concluida".into();
@@ -714,6 +745,7 @@ impl TelegramService for TelegramGrammers {
                     p.mensagem = e;
                 }),
             }
+            limitar_historico(&lista);
         });
         Ok(())
     }
@@ -1007,11 +1039,9 @@ async fn baixar_do_telegram(
         .get_messages_by_id(peer, &[p.msg_id])
         .await
         .map_err(|e| format!("Falha ao localizar a mensagem no Telegram: {e}"))?;
-    let mensagem = mensagens
-        .into_iter()
-        .flatten()
-        .next()
-        .ok_or_else(|| "A mensagem não existe mais no Telegram (pode ter sido apagada).".to_string())?;
+    let mensagem = mensagens.into_iter().flatten().next().ok_or_else(|| {
+        "A mensagem não existe mais no Telegram (pode ter sido apagada).".to_string()
+    })?;
     let media = mensagem
         .media()
         .ok_or_else(|| "A mensagem não tem mídia para baixar.".to_string())?;
@@ -1084,20 +1114,53 @@ async fn baixar_do_telegram(
 /// Traduz nomes de erro RPC do Telegram para mensagens claras em PT-BR.
 fn traduzir_erro(msg: &str) -> String {
     let mapa: &[(&str, &str)] = &[
-        ("PHONE_CODE_INVALID", "Código incorreto. Confira os números e tente de novo."),
+        (
+            "PHONE_CODE_INVALID",
+            "Código incorreto. Confira os números e tente de novo.",
+        ),
         ("PHONE_CODE_EXPIRED", "Código expirou. Peça outro código."),
-        ("PHONE_CODE_EMPTY", "Digite o código que chegou no Telegram."),
-        ("PASSWORD_HASH_INVALID", "Senha de verificação em duas etapas incorreta."),
+        (
+            "PHONE_CODE_EMPTY",
+            "Digite o código que chegou no Telegram.",
+        ),
+        (
+            "PASSWORD_HASH_INVALID",
+            "Senha de verificação em duas etapas incorreta.",
+        ),
         ("PASSWORD_EMPTY", "Digite a senha 2FA."),
-        ("API_ID_INVALID", "api_id inválido. Confira em my.telegram.org (Apps)."),
-        ("API_HASH_INVALID", "api_hash inválido. Confira em my.telegram.org (Apps)."),
-        ("PHONE_NUMBER_INVALID", "Número de telefone inválido. Digite com DDD, ex.: +55 00 00000-0000."),
-        ("PHONE_NUMBER_UNOCCUPIED", "Este número não tem conta no Telegram."),
-        ("PHONE_NUMBER_BANNED", "Esse número está banido pelo Telegram."),
-        ("SESSION_PASSWORD_NEEDED", "Esta conta tem senha de duas etapas."),
+        (
+            "API_ID_INVALID",
+            "api_id inválido. Confira em my.telegram.org (Apps).",
+        ),
+        (
+            "API_HASH_INVALID",
+            "api_hash inválido. Confira em my.telegram.org (Apps).",
+        ),
+        (
+            "PHONE_NUMBER_INVALID",
+            "Número de telefone inválido. Digite com DDD, ex.: +55 00 00000-0000.",
+        ),
+        (
+            "PHONE_NUMBER_UNOCCUPIED",
+            "Este número não tem conta no Telegram.",
+        ),
+        (
+            "PHONE_NUMBER_BANNED",
+            "Esse número está banido pelo Telegram.",
+        ),
+        (
+            "SESSION_PASSWORD_NEEDED",
+            "Esta conta tem senha de duas etapas.",
+        ),
         ("TOKEN_EXPIRED", "O QR Code expirou. Gere um novo."),
-        ("AUTH_TOKEN_INVALID", "Token de sessão inválido — faça login de novo."),
-        ("AUTH_KEY_UNREGISTERED", "Sessão expirada — faça login de novo."),
+        (
+            "AUTH_TOKEN_INVALID",
+            "Token de sessão inválido — faça login de novo.",
+        ),
+        (
+            "AUTH_KEY_UNREGISTERED",
+            "Sessão expirada — faça login de novo.",
+        ),
         ("USER_DEACTIVATED", "Esta conta foi desativada."),
     ];
     for (chave, texto) in mapa {

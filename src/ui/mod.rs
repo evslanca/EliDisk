@@ -12,11 +12,14 @@ const STYLE_CSS: &str = include_str!("style.css");
 const APP_JS: &str = include_str!("app.js");
 const MEDIA_PLAYER_JS: &str = include_str!("media-player.js");
 const INJECT_JS: &str = include_str!("inject.js");
+const LOGO_SVG: &str = include_str!("logo.svg");
 const ICONE_PNG: &[u8] = include_bytes!("icon.png");
 
 pub fn montar_html() -> String {
     let icone = base64::engine::general_purpose::STANDARD.encode(ICONE_PNG);
     let icone_url = format!("data:image/png;base64,{icone}");
+    let logo = base64::engine::general_purpose::STANDARD.encode(LOGO_SVG.as_bytes());
+    let logo_url = format!("data:image/svg+xml;base64,{logo}");
 
     let mut html = INDEX_HTML.to_string();
     html = html.replace(
@@ -28,5 +31,6 @@ pub fn montar_html() -> String {
         &format!("<script>\n{INJECT_JS}\n</script>\n<script>\n{APP_JS}\n</script>\n<script>\n{MEDIA_PLAYER_JS}\n</script>"),
     );
     html = html.replace("src=\"icon.png\"", &format!("src=\"{icone_url}\""));
+    html = html.replace("src=\"logo.svg\"", &format!("src=\"{logo_url}\""));
     html
 }

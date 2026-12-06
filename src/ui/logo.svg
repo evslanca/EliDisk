@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Eli">
+  <rect x="14" y="14" width="484" height="484" rx="104" fill="#09111e" stroke="#243957" stroke-width="8"/>
+  <rect x="76" y="94" width="360" height="324" rx="54" fill="#0d1929" stroke="#18d6a0" stroke-width="17"/>
+  <path d="m123 190 62 66-62 66m114-1h86" fill="none" stroke="#40c9d6" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="361" cy="359" r="12" fill="#18d6a0"/>
+  <circle cx="401" cy="359" r="12" fill="#40c9d6"/>
+</svg>

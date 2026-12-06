@@ -285,9 +285,10 @@ pub fn transferir_entre_remotes(
 /// Abre o assistente `rclone config` em uma janela de terminal.
 pub fn configurar(config: &Config) -> Result<(), String> {
     let bin = rclone(config)?;
-    let exe = bin.to_string_lossy().to_string();
-    let mut cmd = Command::new("cmd");
-    cmd.args(["/C", "start", "EliDisk - Google Drive (rclone)", "cmd", "/K", &format!("\"{exe}\" config")]);
+    // Executa o binário como processo filho para não passar o caminho
+    // configurável do rclone por um interpretador de comandos.
+    let mut cmd = Command::new(bin);
+    cmd.arg("config");
     cmd.spawn().map_err(|e| format!("Não foi possível abrir o rclone config: {e}"))?;
     Ok(())
 }

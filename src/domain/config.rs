@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 use super::models::{BotConfig, ContaTelegram, PastaSync};
-use super::{novo_id, pasta_dados_padrao};
+use super::{novo_token_webdav, pasta_dados_padrao};
 
 /// Configurações persistidas do EliDisk (config.json na pasta de dados).
 ///
@@ -79,9 +79,6 @@ pub struct Config {
     /// Dica da bandeja já exibida.
     #[serde(default)]
     pub tray_dica: bool,
-    /// Já abriu o site uma vez (paridade com o original).
-    #[serde(default)]
-    pub site_aberto: bool,
 }
 
 fn nivel_log_padrao() -> String {
@@ -111,7 +108,7 @@ impl Default for Config {
             montar_auto: true,
             sync_auto_min: 15,
             pastas_sync: Vec::new(),
-            token_webdav: novo_id("tok"),
+            token_webdav: novo_token_webdav(),
             conversas_sync: Vec::new(),
             sync_auto: false,
             auto_start: false,
@@ -133,7 +130,6 @@ impl Default for Config {
             log_nivel: nivel_log_padrao(),
             sessao_salva: false,
             tray_dica: false,
-            site_aberto: false,
         }
     }
 }
@@ -146,14 +142,31 @@ impl Config {
     pub fn carregar(pasta_dados: &str) -> Self {
         let caminho = Self::caminho_config(pasta_dados);
         let Ok(txt) = std::fs::read_to_string(&caminho) else {
-            return Self::default();
+            let config = Self::default();
+            config.salvar();
+            return config;
         };
         let Ok(mut valor) = serde_json::from_str::<serde_json::Value>(&txt) else {
             return Self::default();
         };
+        let token_sem_cifra = valor.get("token_webdav").is_some();
         // Segredos ficam cifrados com DPAPI no disco (como o safeStorage).
         crate::infra::segredo::revelar_campos(&mut valor);
-        serde_json::from_value(valor).unwrap_or_default()
+        let token_legado = valor
+            .get("token_webdav")
+            .and_then(serde_json::Value::as_str)
+            .map(token_webdav_previsivel)
+            .unwrap_or(true);
+        let Ok(mut config) = serde_json::from_value::<Self>(valor) else {
+            return Self::default();
+        };
+        if token_legado {
+            config.token_webdav = novo_token_webdav();
+        }
+        if token_legado || token_sem_cifra {
+            config.salvar();
+        }
+        config
     }
 
     pub fn salvar(&self) {
@@ -169,8 +182,17 @@ impl Config {
             let _ = std::fs::write(&caminho, txt);
         }
     }
+}
 
-    pub fn atualizar_token(&mut self) {
-        self.token_webdav = novo_id("tok");
-    }
+fn token_webdav_previsivel(token: &str) -> bool {
+    let Some(restante) = token.strip_prefix("tok-") else {
+        return token.trim().is_empty();
+    };
+    let Some((timestamp, contador)) = restante.split_once('-') else {
+        return false;
+    };
+    !timestamp.is_empty()
+        && timestamp.bytes().all(|b| b.is_ascii_digit())
+        && !contador.is_empty()
+        && contador.bytes().all(|b| b.is_ascii_digit())
 }
