@@ -133,6 +133,7 @@ textarea { resize: vertical; }
 .dica { color: var(--suave); font-size: 12px; margin: 0; line-height: 1.5; }
 .acoes { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .formGrade { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+.formGrade > .campoFull { grid-column: 1 / -1; }
 
 /* ---------------- unidade ---------------- */
 .disco {

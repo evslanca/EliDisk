@@ -21,7 +21,7 @@ use crate::services::registro::Registro;
 use crate::services::telegram::{EstadoLogin, TelegramMock, TelegramService};
 use crate::services::telegram_grammers::TelegramGrammers;
 use std::collections::HashMap;
-use crate::services::transferencia::{limpar_orfaos, rodando, PedidoTransferencia};
+use crate::services::transferencia::{caminho_diario, limpar_orfaos, rodando, PedidoTransferencia};
 use crate::services::webdav::{WebDavServer, WebDavState};
 use crate::services::{bots, diagnostico, drive, sync, winfsp};
 
@@ -34,6 +34,33 @@ struct Atividade {
     feito: u64,
     total: u64,
     expira_ms: u64,
+}
+
+/// Job de cópia de um arquivo entre duas contas do Telegram.
+///
+/// O fluxo tem duas fases encadeadas: baixar da conta de origem para um
+/// arquivo temporário e, ao concluir, reenviar da conta de destino para as
+/// Mensagens salvas dela. O `tick()` avança o estado a cada 400 ms.
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct JobConta {
+    id: String,
+    nome: String,
+    caminho_virtual: String,
+    origem: String,
+    origem_nome: String,
+    destino: String,
+    destino_nome: String,
+    total: u64,
+    feito: u64,
+    /// "baixando" | "enviando" | "concluida" | "erro" | "cancelada"
+    fase: String,
+    mensagem: String,
+    temp: String,
+    id_download: String,
+    id_upload: String,
+    msg_id_destino: i32,
+    criado_ms: u64,
 }
 
 pub struct Backend {
@@ -79,6 +106,8 @@ pub struct Backend {
     atividade: Vec<Atividade>,
     /// Jobs de transferência já refletidos no índice/registro (evita duplicar).
     transferencias_aplicadas: std::collections::HashSet<String>,
+    /// Cópias de arquivos entre contas do Telegram (download + upload).
+    transferencias_contas: Vec<JobConta>,
 }
 
 impl Backend {
@@ -156,6 +185,7 @@ impl Backend {
             ultimo_import_lote: Vec::new(),
             atividade: Vec::new(),
             transferencias_aplicadas: std::collections::HashSet::new(),
+            transferencias_contas: Vec::new(),
         };
         b.atualizar_letras();
         b.registro.info(
@@ -372,6 +402,8 @@ impl Backend {
                     "nome": c.nome,
                     "telefone": c.telefone,
                     "ativa": c.id == self.config.conta_ativa,
+                    "conectada": self.telegram.get(&c.id).map(|t| t.estado().conectado()).unwrap_or(false),
+                    "real": self.telegram.get(&c.id).map(|t| t.real()).unwrap_or(false),
                     "sessaoSalva": c.sessao_salva,
                     "ultimoUso": c.ultimo_uso_ms,
                     "apiId": c.api_id,
@@ -451,6 +483,7 @@ impl Backend {
             "previas": { "bytes": self.previas_bytes, "arquivos": self.previas_arquivos },
             "activity": atividades,
             "transferencias": self.telegram_ativo_ref().map(|t| t.transferencias()).unwrap_or_default(),
+            "transferenciasContas": &self.transferencias_contas,
             "log": log,
             "sync": {
                 "rodando": self.sync_rodando,
@@ -706,6 +739,7 @@ impl Backend {
 
         self.atividade.retain(|a| a.expira_ms > agora);
         self.sincronizar_transferencias();
+        self.processar_transferencias_contas();
         limpar_orfaos(&self.config.pasta_dados);
     }
 
@@ -765,6 +799,451 @@ impl Backend {
         if self.transferencias_aplicadas.len() > 400 {
             self.transferencias_aplicadas.clear();
         }
+    }
+
+    // ---------- transferência de arquivos entre contas do Telegram ----------
+
+    /// Inicia a cópia de um arquivo que está no Telegram de uma conta para outra.
+    fn iniciar_transferencia_conta(
+        &mut self,
+        caminho: &str,
+        origem_id: &str,
+        destino_id: &str,
+    ) -> Result<Value, String> {
+        if origem_id.trim().is_empty() || destino_id.trim().is_empty() {
+            return Err("Escolha a conta de origem e a conta de destino.".into());
+        }
+        if origem_id == destino_id {
+            return Err("Escolha contas diferentes para origem e destino.".into());
+        }
+        let origem_nome = self
+            .config
+            .contas
+            .iter()
+            .find(|c| c.id == origem_id)
+            .map(|c| c.nome.clone())
+            .ok_or_else(|| "Conta de origem não encontrada.".to_string())?;
+        let destino_nome = self
+            .config
+            .contas
+            .iter()
+            .find(|c| c.id == destino_id)
+            .map(|c| c.nome.clone())
+            .ok_or_else(|| "Conta de destino não encontrada.".to_string())?;
+        let arq = {
+            let store = self.store.lock().unwrap();
+            store.por_caminho(caminho).cloned()
+        }
+        .ok_or_else(|| "Arquivo não encontrado no índice.".to_string())?;
+        if arq.msg_id <= 0 {
+            return Err("Este arquivo ainda não está no Telegram (envie primeiro).".into());
+        }
+        let origem_ok = self.garantir_conta_conectada(origem_id);
+        let destino_ok = self.garantir_conta_conectada(destino_id);
+        if !origem_ok {
+            return Err(format!("A conta de origem ({origem_nome}) não está conectada."));
+        }
+        if !destino_ok {
+            return Err(format!(
+                "A conta de destino ({destino_nome}) não está conectada. Ative-a e faça login."
+            ));
+        }
+        if self.transferencias_contas.iter().any(|j| {
+            j.caminho_virtual == arq.caminho
+                && j.origem == origem_id
+                && j.destino == destino_id
+                && matches!(j.fase.as_str(), "baixando" | "enviando")
+        }) {
+            return Err("Já existe uma transferência deste arquivo entre essas contas.".into());
+        }
+
+        let id = crate::domain::novo_id("ctf");
+        let dir = Path::new(&self.config.pasta_dados)
+            .join("transferencias")
+            .join("entre_contas");
+        let _ = std::fs::create_dir_all(&dir);
+        let sanit = |s: &str| -> String {
+            s.chars()
+                .map(|ch| {
+                    if ch.is_ascii_alphanumeric() || ch == '.' || ch == '-' || ch == '_' {
+                        ch
+                    } else {
+                        '_'
+                    }
+                })
+                .collect()
+        };
+        let temp = dir
+            .join(format!(
+                "{}_{}_{}",
+                sanit(origem_id),
+                sanit(destino_id),
+                sanit(&arq.nome)
+            ))
+            .to_string_lossy()
+            .to_string();
+        let blob = IndexStore::pasta_storage(&self.config.pasta_dados).join(&arq.blob);
+        let id_download = crate::domain::novo_id("trf");
+        let pedido = PedidoTransferencia {
+            id: id_download.clone(),
+            direcao: "receber".into(),
+            nome: arq.nome.clone(),
+            caminho_virtual: arq.caminho.clone(),
+            caminho_local: temp.clone(),
+            cache_local: blob.to_string_lossy().to_string(),
+            conversa: if arq.conversa.is_empty() {
+                "salvas".into()
+            } else {
+                arq.conversa.clone()
+            },
+            total: arq.tamanho,
+            msg_id: arq.msg_id,
+            pasta_dados: self.config.pasta_dados.clone(),
+            chave: format!("{}-{}", arq.hash_simples, arq.tamanho),
+        };
+        self.telegram
+            .get_mut(origem_id)
+            .ok_or_else(|| "Serviço da conta de origem indisponível.".to_string())?
+            .transferir_iniciar(pedido)?;
+
+        let job = JobConta {
+            id: id.clone(),
+            nome: arq.nome.clone(),
+            caminho_virtual: arq.caminho.clone(),
+            origem: origem_id.to_string(),
+            origem_nome: origem_nome.clone(),
+            destino: destino_id.to_string(),
+            destino_nome: destino_nome.clone(),
+            total: arq.tamanho,
+            feito: 0,
+            fase: "baixando".into(),
+            mensagem: "Baixando da conta de origem...".into(),
+            temp,
+            id_download,
+            id_upload: String::new(),
+            msg_id_destino: 0,
+            criado_ms: agora_ms(),
+        };
+        self.transferencias_contas.push(job);
+        self.log(
+            "info",
+            "telegram",
+            format!(
+                "Transferindo \"{}\" de {origem_nome} para {destino_nome}...",
+                arq.nome
+            ),
+        );
+        Ok(json!({ "id": id }))
+    }
+
+    /// Avança os jobs de cópia entre contas: ao terminar o download, dispara o
+    /// upload na conta de destino; ao terminar o upload, conclui e limpa o
+    /// arquivo temporário.
+    fn processar_transferencias_contas(&mut self) {
+        if self.transferencias_contas.is_empty() {
+            return;
+        }
+        let mut uploads: Vec<(String, PedidoTransferencia)> = Vec::new();
+        let mut finalizados: Vec<(String, bool)> = Vec::new();
+
+        for job in self.transferencias_contas.iter_mut() {
+            let prog = match job.fase.as_str() {
+                "baixando" => self
+                    .telegram
+                    .get(&job.origem)
+                    .map(|t| t.transferencias())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .find(|p| p.id == job.id_download),
+                "enviando" => self
+                    .telegram
+                    .get(&job.destino)
+                    .map(|t| t.transferencias())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .find(|p| p.id == job.id_upload),
+                _ => None,
+            };
+            let Some(p) = prog else { continue };
+            job.feito = p.feito;
+            job.total = p.total.max(job.total);
+            if p.status == "rodando" {
+                continue;
+            }
+            match (job.fase.as_str(), p.status.as_str()) {
+                ("baixando", "concluida") => {
+                    let pedido = PedidoTransferencia {
+                        id: crate::domain::novo_id("trf"),
+                        direcao: "enviar".into(),
+                        nome: job.nome.clone(),
+                        caminho_virtual: job.caminho_virtual.clone(),
+                        caminho_local: job.temp.clone(),
+                        cache_local: String::new(),
+                        conversa: "salvas".into(),
+                        total: job.total,
+                        msg_id: 0,
+                        pasta_dados: self.config.pasta_dados.clone(),
+                        chave: format!("ctf-{}-{}", job.id, job.total),
+                    };
+                    uploads.push((job.id.clone(), pedido));
+                }
+                ("baixando", "erro") => {
+                    job.fase = "erro".into();
+                    job.mensagem = p.mensagem.clone();
+                    finalizados.push((job.id.clone(), false));
+                }
+                ("baixando", "cancelada") => {
+                    job.fase = "cancelada".into();
+                    job.mensagem = p.mensagem.clone();
+                }
+                ("enviando", "concluida") => {
+                    job.fase = "concluida".into();
+                    job.feito = job.total;
+                    job.msg_id_destino = p.msg_id;
+                    job.mensagem = "Concluída.".into();
+                    finalizados.push((job.id.clone(), true));
+                }
+                ("enviando", "erro") => {
+                    job.fase = "erro".into();
+                    job.mensagem = p.mensagem.clone();
+                    finalizados.push((job.id.clone(), false));
+                }
+                ("enviando", "cancelada") => {
+                    job.fase = "cancelada".into();
+                    job.mensagem = p.mensagem.clone();
+                }
+                _ => {}
+            }
+        }
+
+        for (job_id, pedido) in uploads {
+            let destino = self
+                .transferencias_contas
+                .iter()
+                .find(|j| j.id == job_id)
+                .map(|j| j.destino.clone())
+                .unwrap_or_default();
+            let id_upload = pedido.id.clone();
+            let resultado = match self.telegram.get_mut(&destino) {
+                Some(servico) => servico.transferir_iniciar(pedido),
+                None => Err("Serviço da conta de destino indisponível.".to_string()),
+            };
+            if let Some(job) = self.transferencias_contas.iter_mut().find(|j| j.id == job_id) {
+                match resultado {
+                    Ok(()) => {
+                        job.fase = "enviando".into();
+                        job.id_upload = id_upload;
+                        job.feito = 0;
+                        job.mensagem = "Enviando para a conta de destino...".into();
+                    }
+                    Err(e) => {
+                        job.fase = "erro".into();
+                        job.mensagem = e;
+                        finalizados.push((job_id.clone(), false));
+                    }
+                }
+            }
+        }
+
+        for (job_id, ok) in finalizados {
+            let Some(job) = self.transferencias_contas.iter().find(|j| j.id == job_id) else {
+                continue;
+            };
+            let nome = job.nome.clone();
+            let origem_nome = job.origem_nome.clone();
+            let destino_nome = job.destino_nome.clone();
+            let mensagem = job.mensagem.clone();
+            let temp = job.temp.clone();
+            if ok {
+                let _ = std::fs::remove_file(&temp);
+                let _ = std::fs::remove_file(format!("{temp}.part"));
+                self.log(
+                    "ok",
+                    "telegram",
+                    format!("Copiado \"{nome}\" de {origem_nome} para {destino_nome}."),
+                );
+                self.atividade.push(Atividade {
+                    tipo: "Conta".into(),
+                    nome: format!("{nome}: {origem_nome} → {destino_nome}"),
+                    feito: 1,
+                    total: 1,
+                    expira_ms: agora_ms() + 20_000,
+                });
+            } else {
+                self.log(
+                    "aviso",
+                    "telegram",
+                    format!("Cópia de \"{nome}\" entre contas falhou: {mensagem}"),
+                );
+            }
+        }
+    }
+
+    /// Cancela a fase atual de um job entre contas.
+    fn cancelar_transferencia_conta(&mut self, id: &str) {
+        let alvo = self.transferencias_contas.iter().find(|j| j.id == id).map(|j| {
+            if j.fase == "baixando" {
+                (j.origem.clone(), j.id_download.clone())
+            } else {
+                (j.destino.clone(), j.id_upload.clone())
+            }
+        });
+        if let Some((conta, sub)) = alvo {
+            if let Some(servico) = self.telegram.get_mut(&conta) {
+                servico.transferir_cancelar(&sub);
+            }
+        }
+        if let Some(job) = self.transferencias_contas.iter_mut().find(|j| j.id == id) {
+            if matches!(job.fase.as_str(), "baixando" | "enviando") {
+                job.fase = "cancelada".into();
+                job.mensagem = "Cancelada pelo usuário.".into();
+            }
+        }
+        self.log("info", "telegram", "Cópia entre contas cancelada.");
+    }
+
+    /// Retoma um job entre contas cancelado ou com erro.
+    fn retomar_transferencia_conta(&mut self, id: &str) -> Result<Value, String> {
+        let (origem, destino, nome, caminho_virtual, total, temp) = {
+            let Some(job) = self.transferencias_contas.iter().find(|j| j.id == id) else {
+                return Err("Transferência não encontrada.".into());
+            };
+            if matches!(job.fase.as_str(), "baixando" | "enviando") {
+                return Ok(json!({ "jaRodando": true }));
+            }
+            (
+                job.origem.clone(),
+                job.destino.clone(),
+                job.nome.clone(),
+                job.caminho_virtual.clone(),
+                job.total,
+                job.temp.clone(),
+            )
+        };
+        if !self.garantir_conta_conectada(&origem) {
+            return Err("A conta de origem não está conectada.".into());
+        }
+        if !self.garantir_conta_conectada(&destino) {
+            return Err("A conta de destino não está conectada.".into());
+        }
+        let temp_completo = total > 0
+            && std::fs::metadata(&temp)
+                .map(|m| m.len() >= total)
+                .unwrap_or(false);
+        if temp_completo {
+            // A fase de download já terminou: só falta reenviar.
+            let pedido = PedidoTransferencia {
+                id: crate::domain::novo_id("trf"),
+                direcao: "enviar".into(),
+                nome: nome.clone(),
+                caminho_virtual: caminho_virtual.clone(),
+                caminho_local: temp,
+                cache_local: String::new(),
+                conversa: "salvas".into(),
+                total,
+                msg_id: 0,
+                pasta_dados: self.config.pasta_dados.clone(),
+                chave: format!("ctf-{id}-{total}"),
+            };
+            let id_upload = pedido.id.clone();
+            self.telegram
+                .get_mut(&destino)
+                .ok_or_else(|| "Serviço da conta de destino indisponível.".to_string())?
+                .transferir_iniciar(pedido)?;
+            if let Some(job) = self.transferencias_contas.iter_mut().find(|j| j.id == id) {
+                job.fase = "enviando".into();
+                job.id_upload = id_upload;
+                job.feito = 0;
+                job.mensagem = "Enviando para a conta de destino...".into();
+            }
+        } else {
+            // Recomeça o download reaproveitando o `.part`.
+            let arq = {
+                let store = self.store.lock().unwrap();
+                store.por_caminho(&caminho_virtual).cloned()
+            }
+            .ok_or_else(|| "Arquivo não encontrado no índice.".to_string())?;
+            if arq.msg_id <= 0 {
+                return Err("Este arquivo ainda não está no Telegram (envie primeiro).".into());
+            }
+            let blob = IndexStore::pasta_storage(&self.config.pasta_dados).join(&arq.blob);
+            let pedido = PedidoTransferencia {
+                id: crate::domain::novo_id("trf"),
+                direcao: "receber".into(),
+                nome: nome.clone(),
+                caminho_virtual: caminho_virtual.clone(),
+                caminho_local: temp,
+                cache_local: blob.to_string_lossy().to_string(),
+                conversa: if arq.conversa.is_empty() {
+                    "salvas".into()
+                } else {
+                    arq.conversa.clone()
+                },
+                total,
+                msg_id: arq.msg_id,
+                pasta_dados: self.config.pasta_dados.clone(),
+                chave: format!("{}-{}", arq.hash_simples, arq.tamanho),
+            };
+            let id_download = pedido.id.clone();
+            self.telegram
+                .get_mut(&origem)
+                .ok_or_else(|| "Serviço da conta de origem indisponível.".to_string())?
+                .transferir_iniciar(pedido)?;
+            if let Some(job) = self.transferencias_contas.iter_mut().find(|j| j.id == id) {
+                job.fase = "baixando".into();
+                job.id_download = id_download;
+                job.feito = 0;
+                job.mensagem = "Baixando da conta de origem...".into();
+            }
+        }
+        self.log(
+            "info",
+            "telegram",
+            format!("Retomando cópia de \"{nome}\" entre contas..."),
+        );
+        Ok(json!(true))
+    }
+
+    /// Remove um job terminado da lista e apaga o temporário.
+    fn limpar_transferencia_conta(&mut self, id: &str) {
+        let alvo = self
+            .transferencias_contas
+            .iter()
+            .find(|j| j.id == id && j.fase != "baixando" && j.fase != "enviando")
+            .map(|j| (j.temp.clone(), j.total));
+        if let Some((temp, total)) = alvo {
+            let _ = std::fs::remove_file(&temp);
+            let _ = std::fs::remove_file(format!("{temp}.part"));
+            let _ = std::fs::remove_file(caminho_diario(
+                &self.config.pasta_dados,
+                &format!("ctf-{id}-{total}"),
+            ));
+            self.transferencias_contas.retain(|j| j.id != id);
+        }
+    }
+
+    /// Arquivos que já estão no Telegram (têm `msg_id`), para o seletor da UI.
+    fn conta_arquivos_json(&self, busca: &str) -> Value {
+        let termo = busca.trim().to_lowercase();
+        let store = self.store.lock().unwrap();
+        let mut itens: Vec<&Arquivo> = store
+            .arquivos
+            .iter()
+            .filter(|a| {
+                !a.lixeira
+                    && a.msg_id > 0
+                    && (termo.is_empty()
+                        || a.nome.to_lowercase().contains(&termo)
+                        || a.caminho.to_lowercase().contains(&termo))
+            })
+            .collect();
+        itens.sort_by(|a, b| {
+            b.atualizado_ms
+                .cmp(&a.atualizado_ms)
+                .then_with(|| a.nome.to_lowercase().cmp(&b.nome.to_lowercase()))
+        });
+        let lista: Vec<Value> = itens.iter().take(400).map(|a| arquivo_json(a)).collect();
+        json!(lista)
     }
 
     /// Coloca um arquivo do índice na fila de envio para o Telegram.
@@ -1446,6 +1925,33 @@ impl Backend {
                 self.telegram_ativo().transferir_limpar(id);
                 Ok(json!(true))
             }
+            "contaArquivos" => {
+                let o = a0.cloned().unwrap_or_else(|| json!({}));
+                let busca = o.get("busca").and_then(|v| v.as_str()).unwrap_or("");
+                Ok(self.conta_arquivos_json(busca))
+            }
+            "contaTransferir" => {
+                let o = a0.cloned().unwrap_or_else(|| json!({}));
+                let caminho = o.get("caminho").and_then(|v| v.as_str()).unwrap_or("");
+                let origem = o.get("origem").and_then(|v| v.as_str()).unwrap_or("");
+                let destino = o.get("destino").and_then(|v| v.as_str()).unwrap_or("");
+                self.iniciar_transferencia_conta(caminho, origem, destino)
+            }
+            "contasTransferencias" => Ok(json!(self.transferencias_contas)),
+            "contaTransferirCancelar" => {
+                let id = a0.and_then(|v| v.as_str()).unwrap_or("");
+                self.cancelar_transferencia_conta(id);
+                Ok(json!(true))
+            }
+            "contaTransferirRetomar" => {
+                let id = a0.and_then(|v| v.as_str()).unwrap_or("");
+                self.retomar_transferencia_conta(id)
+            }
+            "contaTransferirLimpar" => {
+                let id = a0.and_then(|v| v.as_str()).unwrap_or("");
+                self.limpar_transferencia_conta(id);
+                Ok(json!(true))
+            }
             "arquivoEnviar" => {
                 let caminho = a0.and_then(|v| v.as_str()).unwrap_or("");
                 if !self.conectado() {
@@ -1948,6 +2454,8 @@ impl Backend {
                         "nome": c.nome,
                         "telefone": c.telefone,
                         "ativa": c.id == self.config.conta_ativa,
+                        "conectada": self.telegram.get(&c.id).map(|t| t.estado().conectado()).unwrap_or(false),
+                        "real": self.telegram.get(&c.id).map(|t| t.real()).unwrap_or(false),
                         "sessaoSalva": c.sessao_salva,
                         "ultimoUso": c.ultimo_uso_ms,
                         "apiId": c.api_id,
@@ -2014,6 +2522,30 @@ impl Backend {
         }
     }
 
+    /// Conecta a conta se ela tiver sessão salva e ainda não estiver conectada.
+    /// Usado pela cópia entre contas, que precisa das duas conectadas.
+    fn garantir_conta_conectada(&mut self, id: &str) -> bool {
+        if self
+            .telegram
+            .get(id)
+            .map(|t| t.estado().conectado())
+            .unwrap_or(false)
+        {
+            return true;
+        }
+        let Some(conta) = self.config.contas.iter().find(|c| c.id == id).cloned() else {
+            return false;
+        };
+        if !conta.sessao_salva {
+            return false;
+        }
+        if let Some(servico) = self.telegram.get_mut(id) {
+            servico.restaurar_sessao(&conta.telefone);
+            return servico.estado().conectado();
+        }
+        false
+    }
+
     fn conta_selecionar(&mut self, id: &str) -> Result<Value, String> {
         let conta = self
             .config
@@ -2025,9 +2557,11 @@ impl Backend {
         if self.config.conta_ativa == id {
             return Ok(json!(true));
         }
-        // Sai da conta atual (salva sessão, desconecta)
+        // Mantém a conta anterior conectada (a sessão dela continua válida) para
+        // permitir, por exemplo, copiar arquivos entre contas. O logout real só
+        // acontece no botão "Sair da conta".
         self.desmontar_interno();
-        self.telegram_ativo().sair();
+        self.atualizar_conta_ativa();
         self.qr_data_url = None;
         self.qr_iniciado_ms = 0;
         // Troca para a nova conta

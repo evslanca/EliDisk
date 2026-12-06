@@ -30,6 +30,9 @@ extras.
 - **Transferência entre drives** (remotes do rclone: Google Drive, OneDrive,
   Dropbox, S3…) com cópia server-side quando possível, opção de mover e
   troca rápida de origem/destino
+- **Cópia entre contas do Telegram**: baixa da conta de origem e reenvia para
+  as Mensagens salvas da conta de destino, com progresso em duas fases e
+  cancelamento — útil para migrar ou duplicar arquivos entre contas
 - Temas claro/escuro, log de atividades exportável, toasts de confirmação
 - Pastas dedicadas por responsabilidade (ver `docs/ARQUITETURA.md`)
 

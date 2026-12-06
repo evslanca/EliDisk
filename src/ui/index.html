@@ -297,6 +297,24 @@
         </div>
         <div class="acoes"><button class="btn prim" id="btContaAdd">Adicionar conta</button></div>
       </div>
+      <div class="cartao">
+        <div class="tituloAjuda"><h2>Transferir entre contas</h2><button class="ajudaBtn" data-ajuda="conta-transferir" aria-label="Ajuda: transferir entre contas">?</button></div>
+        <p class="dica">Copie um arquivo que já está no Telegram de uma conta para as Mensagens salvas de outra. O EliDisk baixa da origem e reenvia no destino — as duas contas precisam estar conectadas.</p>
+        <div class="formGrade">
+          <label class="campoFull">Buscar arquivo<input id="ctfBusca" placeholder="nome ou pasta" spellcheck="false"></label>
+          <label>Arquivo<select id="ctfArquivo"></select></label>
+          <label>Conta de origem<select id="ctfOrigem"></select></label>
+          <label>Conta de destino<select id="ctfDestino"></select></label>
+        </div>
+        <div class="acoes">
+          <button class="btn prim" id="btCtfTransferir">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h13"/><path d="m14 4 3 3-3 3"/><path d="M20 17H7"/><path d="m10 14-3 3 3 3"/></svg>
+            Transferir
+          </button>
+          <button class="btn ghost" id="btCtfTrocar">Trocar origem/destino</button>
+        </div>
+        <div id="ctfLista"><p class="vazio">Nenhuma transferência entre contas.</p></div>
+      </div>
     </div>
 
     <div id="ferrClone" class="painelF oculto">

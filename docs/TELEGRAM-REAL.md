@@ -44,9 +44,15 @@
 - **Multi-conta real** (item 4): cada conta com credenciais tem seu próprio
   `TelegramGrammers` instanciado em `sessions/<conta_id>.session`. O backend
   mantém um `HashMap<conta_id, Box<dyn TelegramService>>` — a conta ativa é
-  `config.conta_ativa`. Trocar de conta (`conta_selecionar`) desconecta a
-  anterior, preserva sua sessão, e restaura a nova sem reiniciar o app.
-  Contas sem credenciais usam `TelegramMock` compartilhado.
+  `config.conta_ativa`. Trocar de conta (`conta_selecionar`) mantém a conta
+  anterior conectada (a sessão dela continua válida) e restaura a nova sem
+  reiniciar o app. O logout real só acontece em **Sair da conta**.
+  Contas sem credenciais usam `TelegramMock`.
+- **Cópia entre contas** (item 2 da sequência): `contaTransferir` baixa o
+  arquivo da conta de origem para um temporário e reenvia pelas Mensagens
+  salvas da conta de destino, com progresso em duas fases e cancelamento. Se a
+  conta ainda não estiver conectada, o backend tenta restaurar a sessão salva
+  automaticamente (`garantir_conta_conectada`).
 - **Seleção do adapter**: conta ativa com `api_id` válido + `api_hash` →
   `TelegramGrammers`; caso contrário, `TelegramMock`. Trocar de conta ou salvar
   credenciais na conta ativa troca o adapter na hora (`atualizar_servico_conta`).
@@ -76,4 +82,6 @@ tokio = { version = "1", features = ["full"] }
 - [ ] Trocar conta ativa na UI (Ferramentas → Contas) sem reiniciar
 - [ ] Verificar que a sessão da conta anterior persiste ao voltar
 - [ ] Enviar/baixar arquivos em cada conta independentemente
+- [ ] Copiar um arquivo entre duas contas (origem → destino) e verificar o
+      progresso em duas fases, cancelamento e retomada
 - [ ] (Próximo item) Pastas = canais privados reais e sync de conversas

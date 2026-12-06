@@ -376,6 +376,10 @@ const AJUDAS = {
     titulo: 'Modo demonstração',
     html: '<p>No modo demonstração (sem api_id/api_hash), o login por telefone aceita o código <b>12345</b>; o código <b>00000</b> simula a senha de verificação em duas etapas.</p><p>O QR Code de demonstração conecta sozinho após alguns segundos.</p>',
   },
+  'conta-transferir': {
+    titulo: 'Transferir entre contas',
+    html: '<p>Copie um arquivo que já está no Telegram de uma conta para as <b>Mensagens salvas</b> de outra. O EliDisk baixa o arquivo da conta de <b>origem</b> para um temporário e reenvia pela conta de <b>destino</b>.</p><p>As duas contas precisam estar <b>conectadas</b> (a de destino precisa ter feito login neste computador). O progresso aparece abaixo, com opção de cancelar; a origem não é apagada.</p><p>Se o arquivo ainda não foi enviado ao Telegram (sem mensagem associada), envie-o primeiro pela aba Arquivos.</p>',
+  },
   clone: {
     titulo: 'Como funciona a clonagem',
     html: '<p>Copia mensagens e mídias de uma origem (conversa, grupo, canal ou a conta inteira) para um destino.</p><p>No modo demonstração o progresso é simulado. Com o adapter MTProto real, a mesma tarefa baixa o histórico da origem e reenvia no destino — por isso contas grandes demoram e a clonagem pede confirmação antes de começar.</p>',
@@ -749,7 +753,12 @@ function render(s) {
   $('infoPrevias').textContent = s.previas ? `Em uso: ${fmt(s.previas.bytes)} (${s.previas.arquivos.toLocaleString('pt-BR')} prévias)` : '';
 
   const at = $('atividade');
-  const trs = s.transferencias || [];
+  const internos = new Set();
+  for (const j of (s.transferenciasContas || [])) {
+    if (j.idDownload) internos.add(j.idDownload);
+    if (j.idUpload) internos.add(j.idUpload);
+  }
+  const trs = (s.transferencias || []).filter((t) => !internos.has(t.id));
   const ats = s.activity || [];
   // Notifica conclusão de transferências (evita duplicados).
   for (const t of trs) {
@@ -1671,7 +1680,7 @@ function mostrarFerramenta(qual) {
 document.querySelectorAll('.aba[data-ferr]').forEach((b) => b.addEventListener('click', () => mostrarFerramenta(b.dataset.ferr)));
 
 function carregarFerramenta(qual) {
-  if (qual === 'contas') { assinContas = ''; if (estado) renderContas(estado.contas || []); }
+  if (qual === 'contas') { assinContas = ''; if (estado) renderContas(estado.contas || []); carregarContaTransferencia(); }
   if (qual === 'bots') { assinBots = ''; if (estado) renderBots(estado.bots || []); }
   if (qual === 'clone' && estado) renderClone(estado.clone);
   if (qual === 'drive') carregarDrive();
@@ -1680,7 +1689,10 @@ function carregarFerramenta(qual) {
 
 function renderFerramentas(s) {
   if (telaAtual !== 'ferramentas') return;
-  if (ferrAtual === 'contas') renderContas(s.contas || []);
+  if (ferrAtual === 'contas') {
+    renderContas(s.contas || []);
+    renderContasTransferencias(s.transferenciasContas || []);
+  }
   if (ferrAtual === 'bots') renderBots(s.bots || []);
   if (ferrAtual === 'clone') renderClone(s.clone);
 }
@@ -1762,6 +1774,149 @@ $('btContaAdd').onclick = async () => {
     assinContas = '';
   }
 };
+
+// ---- transferir entre contas do Telegram ----
+let assinCtf = '';
+function preencherSelect(sel, itens, valorAtual, textoVazio) {
+  sel.innerHTML = '';
+  if (!itens.length) {
+    const o = document.createElement('option');
+    o.value = '';
+    o.textContent = textoVazio;
+    sel.appendChild(o);
+    return;
+  }
+  for (const it of itens) {
+    const o = document.createElement('option');
+    o.value = it.valor;
+    o.textContent = it.texto;
+    sel.appendChild(o);
+  }
+  if (valorAtual && itens.some((i) => i.valor === valorAtual)) sel.value = valorAtual;
+}
+
+async function carregarContaArquivos() {
+  const sa = $('ctfArquivo');
+  if (!sa) return;
+  const busca = ($('ctfBusca') ? $('ctfBusca').value : '').trim();
+  const arquivos = await chamar(null, 'contaArquivos', { busca });
+  if (!arquivos) return;
+  const itensArq = arquivos.map((a) => ({
+    valor: a.caminho,
+    texto: `${a.nome} · ${a.tamanhoTexto}`,
+  }));
+  preencherSelect(sa, itensArq, sa.value, busca ? '— nenhum arquivo encontrado —' : '— nenhum arquivo no Telegram —');
+}
+
+async function carregarContaTransferencia() {
+  const so = $('ctfOrigem');
+  const sd = $('ctfDestino');
+  const sa = $('ctfArquivo');
+  if (!so || !sd || !sa) return;
+  const contas = (estado && estado.contas) || [];
+  const itensConta = contas.map((c) => ({
+    valor: c.id,
+    texto: `${c.nome}${c.conectada ? '' : ' (desconectada)'}`,
+  }));
+  const vo = so.value || (contas[0] && contas[0].id) || '';
+  preencherSelect(so, itensConta, vo, '— nenhuma conta —');
+  const vd = sd.value || ((contas.find((c) => c.id !== so.value) || contas[0] || {}).id || '');
+  preencherSelect(sd, itensConta, vd, '— nenhuma conta —');
+  await carregarContaArquivos();
+  renderContasTransferencias((estado && estado.transferenciasContas) || []);
+}
+
+function renderContasTransferencias(lista) {
+  const el = $('ctfLista');
+  if (!el) return;
+  const assin = JSON.stringify(lista);
+  if (assin === assinCtf) return;
+  assinCtf = assin;
+  if (!lista.length) {
+    el.innerHTML = '<p class="vazio">Nenhuma transferência entre contas.</p>';
+    return;
+  }
+  el.innerHTML = '';
+  for (const j of lista) {
+    const rodando = j.fase === 'baixando' || j.fase === 'enviando';
+    const pct = j.total ? Math.min(100, (j.feito / j.total) * 100) : (j.fase === 'concluida' ? 100 : 0);
+    const faseTxt = {
+      baixando: 'Baixando', enviando: 'Enviando',
+      concluida: 'Concluída', erro: 'Erro', cancelada: 'Cancelada',
+    }[j.fase] || j.fase;
+    const classe = j.fase === 'concluida' ? 'concluida' : j.fase === 'erro' ? 'erro' : j.fase === 'cancelada' ? 'cancelada' : 'rodando';
+    const tipoClasse = j.fase === 'enviando' ? 'enviando' : j.fase === 'baixando' ? 'baixando' : '';
+    const item = document.createElement('div');
+    item.className = 'transfItem st-' + classe;
+    item.innerHTML = `
+      <span class="transfTipo ${tipoClasse}">${faseTxt}</span>
+      <span class="transfNome"></span>
+      <div class="transfMeta">
+        <div class="transfBarra"><div class="transfBarraFill" style="width:${pct.toFixed(1)}%"></div></div>
+        <span class="transfMetaLinha">
+          <span class="transfVelocidade">${fmt(j.feito || 0)} / ${fmt(j.total || 0)}</span>
+          <span class="transfEta"></span>
+        </span>
+      </div>
+      <div class="transfAcoes"></div>`;
+    item.querySelector('.transfNome').textContent = j.nome;
+    item.querySelector('.transfNome').title = j.caminhoVirtual || j.nome;
+    item.querySelector('.transfEta').textContent = `${j.origemNome} → ${j.destinoNome}`;
+    const ac = item.querySelector('.transfAcoes');
+    if (rodando) {
+      ac.appendChild(criarBtn('Cancelar', 'sec sm', () => cancelarContaTransferencia(j.id)));
+    } else if (j.fase !== 'concluida') {
+      ac.appendChild(criarBtn('Retomar', 'prim sm', () => retomarContaTransferencia(j.id), null, 'play'));
+      ac.appendChild(criarBtn('', 'danger sm ico', () => limparContaTransferencia(j.id), 'Remover', 'delete'));
+    } else {
+      ac.appendChild(criarBtn('', 'danger sm ico', () => limparContaTransferencia(j.id), 'Remover', 'delete'));
+    }
+    el.appendChild(item);
+  }
+}
+
+async function transferirEntreContas() {
+  const caminho = $('ctfArquivo').value;
+  const origem = $('ctfOrigem').value;
+  const destino = $('ctfDestino').value;
+  if (!caminho) { toast('Escolha um arquivo que já esteja no Telegram.', 'aviso'); return; }
+  if (!origem || !destino) { toast('Escolha as contas de origem e destino.', 'aviso'); return; }
+  if (origem === destino) { toast('Escolha contas diferentes para origem e destino.', 'aviso'); return; }
+  const nomeArq = ($('ctfArquivo').selectedOptions[0] || {}).textContent || caminho;
+  const nomeOrig = ($('ctfOrigem').selectedOptions[0] || {}).textContent || origem;
+  const nomeDest = ($('ctfDestino').selectedOptions[0] || {}).textContent || destino;
+  const ok = await confirmar({
+    titulo: 'Transferir entre contas?',
+    texto: 'O EliDisk baixa o arquivo da conta de origem e reenvia para as Mensagens salvas da conta de destino. As duas precisam estar conectadas.',
+    detalhe: `${nomeArq}\n${nomeOrig} → ${nomeDest}`,
+    confirmarTexto: 'Transferir agora',
+  });
+  if (!ok) return;
+  const r = await chamar($('btCtfTransferir'), 'contaTransferir', { caminho, origem, destino });
+  if (r) { toast('Transferência entre contas iniciada.', 'ok'); assinCtf = ''; }
+}
+
+async function cancelarContaTransferencia(id) {
+  if (await chamar(null, 'contaTransferirCancelar', id)) toast('Transferência entre contas cancelada.', 'aviso');
+}
+async function retomarContaTransferencia(id) {
+  const r = await chamar(null, 'contaTransferirRetomar', id);
+  if (r) { toast(r.jaRodando ? 'Esta transferência já está rodando.' : 'Retomando transferência...', 'ok'); assinCtf = ''; }
+}
+async function limparContaTransferencia(id) {
+  if (await chamar(null, 'contaTransferirLimpar', id)) { assinCtf = ''; if (estado) render(estado); }
+}
+$('btCtfTransferir').onclick = transferirEntreContas;
+$('btCtfTrocar').onclick = () => {
+  const a = $('ctfOrigem').value;
+  $('ctfOrigem').value = $('ctfDestino').value;
+  $('ctfDestino').value = a;
+};
+let ctfBuscaTimer = null;
+$('ctfBusca').addEventListener('input', () => {
+  clearTimeout(ctfBuscaTimer);
+  ctfBuscaTimer = setTimeout(carregarContaArquivos, 300);
+});
 
 // ---- clonagem ----
 let ultimoCloneStatus = '';
