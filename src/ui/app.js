@@ -115,6 +115,8 @@ async function chamar(botao, fn, ...args) {
 // Substitui TODOS os prompt/confirm/alert nativos. Trava anti duplo clique:
 // o botão confirma fecha na hora; operações destrutivas pedem decisão explícita.
 let janelaEstado = null;
+let janelaXHandler = null;
+let janelaFundoHandler = null;
 function fecharJanela(valor) {
   const est = janelaEstado;
   if (!est) return;
@@ -180,8 +182,15 @@ function abrirJanela(opts) {
     const tecla = (e) => { if (e.key === 'Escape') { e.preventDefault(); fecharJanela(null); } };
     janelaEstado = { resolve, tecla, invoker: document.activeElement };
     document.addEventListener('keydown', tecla, true);
-    $('janelaX').onclick = () => fecharJanela(null);
-    fundo.onclick = (e) => { if (e.target === fundo) fecharJanela(null); };
+    // Use addEventListener with stored handlers for proper cleanup
+    if (!janelaXHandler) {
+      janelaXHandler = () => fecharJanela(null);
+      $('janelaX').addEventListener('click', janelaXHandler);
+    }
+    if (!janelaFundoHandler) {
+      janelaFundoHandler = (e) => { if (e.target === fundo) fecharJanela(null); };
+      fundo.addEventListener('click', janelaFundoHandler);
+    }
     fundo.classList.remove('oculto');
     validarAgora();
     setTimeout(() => { if (campo) { input.focus(); input.select(); } else if (botaoConfirmar) botaoConfirmar.focus(); }, 30);
@@ -314,7 +323,15 @@ function desenharSpark() {
   const el = $('sbTaxaTxt');
   if (el) el.textContent = fmt(ult) + '/s';
 }
-setInterval(() => { if (estado) renderStatusBar(estado); }, 1000);
+let statusBarInterval = null;
+function iniciarStatusBarLoop() {
+  if (statusBarInterval) return;
+  statusBarInterval = setInterval(() => { if (estado) renderStatusBar(estado); }, 1000);
+}
+function pararStatusBarLoop() {
+  if (statusBarInterval) { clearInterval(statusBarInterval); statusBarInterval = null; }
+}
+iniciarStatusBarLoop();
 
 const ACOES_PALETA = [
   { t: 'Montar unidade', d: 'Unidade', f: () => $('btMontar').click() },

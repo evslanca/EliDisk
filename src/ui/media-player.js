@@ -146,53 +146,74 @@ class MediaPlayer {
 
   _bindEventos() {
     // BotÃµes via delegaÃ§Ã£o
-    this.container.addEventListener('click', (e) => {
+    this._onContainerClick = (e) => {
       const btn = e.target.closest('[data-acao]');
       if (!btn) return;
       const acao = btn.dataset.acao;
       this[acao]?.call(this);
-    });
+    };
+    this.container.addEventListener('click', this._onContainerClick);
 
     // Volume slider
-    this.volumeSlider.addEventListener('input', () => this._definirVolume(parseFloat(this.volumeSlider.value)));
+    this._onVolumeInput = () => this._definirVolume(parseFloat(this.volumeSlider.value));
+    this.volumeSlider.addEventListener('input', this._onVolumeInput);
 
     // Progresso (click + drag)
-    this.progressoEl.addEventListener('click', (e) => this._clickProgresso(e));
-    this.progressoEl.addEventListener('mousedown', () => this.arrastandoProgresso = true);
-    window.addEventListener('mousemove', (e) => this._dragProgresso(e));
-    window.addEventListener('mouseup', () => this.arrastandoProgresso = false);
-    this.progressoEl.addEventListener('keydown', (e) => this._tecladoProgresso(e));
+    this._clickProgressoBound = (e) => this._clickProgresso(e);
+    this.progressoEl.addEventListener('click', this._clickProgressoBound);
+    this._onMouseDownProgresso = () => { this.arrastandoProgresso = true; };
+    this.progressoEl.addEventListener('mousedown', this._onMouseDownProgresso);
+    this._dragProgressoBound = (e) => this._dragProgresso(e);
+    window.addEventListener('mousemove', this._dragProgressoBound);
+    this._onMouseUp = () => { this.arrastandoProgresso = false; };
+    window.addEventListener('mouseup', this._onMouseUp);
+    this._tecladoProgressoBound = (e) => this._tecladoProgresso(e);
+    this.progressoEl.addEventListener('keydown', this._tecladoProgressoBound);
 
     // Teclado global
     this._tecladoHandler = (e) => this._tecladoGlobal(e);
     document.addEventListener('keydown', this._tecladoHandler);
 
     // Mouse move para mostrar controles (vÃ­deo)
-    this.container.addEventListener('mousemove', () => this._mostrarControles());
-    this.container.addEventListener('mouseleave', () => this._esconderControles());
+    this._onContainerMouseMove = () => this._mostrarControles();
+    this.container.addEventListener('mousemove', this._onContainerMouseMove);
+    this.container.addEventListener('mouseleave', this._esconderControles);
 
-    // Media events
+    // Media events - store handlers for cleanup
+    this._onLoadStart = () => this._mostrarCarregando(true);
+    this._onCanPlay = () => this._mostrarCarregando(false);
+    this._onPlay = () => this._atualizarPlayPause();
+    this._onPause = () => this._atualizarPlayPause();
+    this._onEnded = () => this._onEnded();
+    this._onError = (e) => this._onError(e);
+    this._onTimeUpdate = () => this._atualizarProgresso();
+    this._onDurationChange = () => this._atualizarTempoTotal();
+    this._onProgress = () => this._atualizarBuffer();
+    this._onVolumeChange = () => this._atualizarVolumeUI();
+    this._onRateChange = () => this._atualizarVelocidadeUI();
+    this._onEnterPiP = () => { this.isPiP = true; this._atualizarPiPUI(); };
+    this._onLeavePiP = () => { this.isPiP = false; this._atualizarPiPUI(); };
+    this._onFullscreenChange = () => this._atualizarFullscreenUI();
+
     [this.video, this.audio].forEach(m => {
       if (!m) return;
-      m.addEventListener('loadstart', () => this._mostrarCarregando(true));
-      m.addEventListener('canplay', () => this._mostrarCarregando(false));
-      m.addEventListener('play', () => this._atualizarPlayPause());
-      m.addEventListener('pause', () => this._atualizarPlayPause());
-      m.addEventListener('ended', () => this._onEnded());
-      m.addEventListener('error', (e) => this._onError(e));
-      m.addEventListener('timeupdate', () => this._atualizarProgresso());
-      m.addEventListener('durationchange', () => this._atualizarTempoTotal());
-      m.addEventListener('progress', () => this._atualizarBuffer());
-      m.addEventListener('volumechange', () => this._atualizarVolumeUI());
-      m.addEventListener('ratechange', () => this._atualizarVelocidadeUI());
-      m.addEventListener('enterpictureinpicture', () => { this.isPiP = true; this._atualizarPiPUI(); });
-      m.addEventListener('leavepictureinpicture', () => { this.isPiP = false; this._atualizarPiPUI(); });
+      m.addEventListener('loadstart', this._onLoadStart);
+      m.addEventListener('canplay', this._onCanPlay);
+      m.addEventListener('play', this._onPlay);
+      m.addEventListener('pause', this._onPause);
+      m.addEventListener('ended', this._onEnded);
+      m.addEventListener('error', this._onError);
+      m.addEventListener('timeupdate', this._onTimeUpdate);
+      m.addEventListener('durationchange', this._onDurationChange);
+      m.addEventListener('progress', this._onProgress);
+      m.addEventListener('volumechange', this._onVolumeChange);
+      m.addEventListener('ratechange', this._onRateChange);
+      m.addEventListener('enterpictureinpicture', this._onEnterPiP);
+      m.addEventListener('leavepictureinpicture', this._onLeavePiP);
     });
 
-    // Fullscreen changes
-    document.addEventListener('fullscreenchange', () => this._atualizarFullscreenUI());
+    document.addEventListener('fullscreenchange', this._onFullscreenChange);
 
-    // Limpeza
     this.container._player = this;
   }
 
@@ -579,6 +600,46 @@ class MediaPlayer {
 
   destruir() {
     document.removeEventListener('keydown', this._tecladoHandler);
+    window.removeEventListener('mousemove', this._dragProgresso);
+    window.removeEventListener('mouseup', this._onMouseUp);
+    this.progressoEl?.removeEventListener('click', this._clickProgresso);
+    this.progressoEl?.removeEventListener('mousedown', this._onMouseDownProgresso);
+    this.progressoEl?.removeEventListener('keydown', this._tecladoProgresso);
+    this.volumeSlider?.removeEventListener('input', this._onVolumeInput);
+    this.container?.removeEventListener('click', this._onContainerClick);
+    this.container?.removeEventListener('mousemove', this._onContainerMouseMove);
+    this.container?.removeEventListener('mouseleave', this._esconderControles);
+    if (this.video) {
+      this.video.removeEventListener('loadstart', this._onLoadStart);
+      this.video.removeEventListener('canplay', this._onCanPlay);
+      this.video.removeEventListener('play', this._onPlay);
+      this.video.removeEventListener('pause', this._onPause);
+      this.video.removeEventListener('ended', this._onEnded);
+      this.video.removeEventListener('error', this._onError);
+      this.video.removeEventListener('timeupdate', this._onTimeUpdate);
+      this.video.removeEventListener('durationchange', this._onDurationChange);
+      this.video.removeEventListener('progress', this._onProgress);
+      this.video.removeEventListener('volumechange', this._onVolumeChange);
+      this.video.removeEventListener('ratechange', this._onRateChange);
+      this.video.removeEventListener('enterpictureinpicture', this._onEnterPiP);
+      this.video.removeEventListener('leavepictureinpicture', this._onLeavePiP);
+    }
+    if (this.audio) {
+      this.audio.removeEventListener('loadstart', this._onLoadStart);
+      this.audio.removeEventListener('canplay', this._onCanPlay);
+      this.audio.removeEventListener('play', this._onPlay);
+      this.audio.removeEventListener('pause', this._onPause);
+      this.audio.removeEventListener('ended', this._onEnded);
+      this.audio.removeEventListener('error', this._onError);
+      this.audio.removeEventListener('timeupdate', this._onTimeUpdate);
+      this.audio.removeEventListener('durationchange', this._onDurationChange);
+      this.audio.removeEventListener('progress', this._onProgress);
+      this.audio.removeEventListener('volumechange', this._onVolumeChange);
+      this.audio.removeEventListener('ratechange', this._onRateChange);
+      this.audio.removeEventListener('enterpictureinpicture', this._onEnterPiP);
+      this.audio.removeEventListener('leavepictureinpicture', this._onLeavePiP);
+    }
+    document.removeEventListener('fullscreenchange', this._onFullscreenChange);
     this._limpar();
     if (this.ctxAudio) this.ctxAudio.close().catch(() => {});
     this.container._player = null;
