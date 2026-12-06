@@ -29,7 +29,8 @@
     "small": { "$value": "8px", "$type": "dimension" },
     "medium": { "$value": "10px", "$type": "dimension" },
     "large": { "$value": "14px", "$type": "dimension" },
-    "extraLarge": { "$value": "18px", "$type": "dimension" }
+    "extraLarge": { "$value": "18px", "$type": "dimension" },
+    "control": { "$value": "6px", "$type": "dimension" }
   },
   "typography": {
     "body": { "$value": "Segoe UI Variable Text, Segoe UI, system-ui, sans-serif", "$type": "fontFamily" },
@@ -41,6 +42,8 @@
     "railWidth": { "$value": "54px", "$type": "dimension" },
     "contextWidth": { "$value": "286px", "$type": "dimension" },
     "statusbarHeight": { "$value": "30px", "$type": "dimension" },
-    "contextBreakpoint": { "$value": "1180px", "$type": "dimension" }
+    "contextBreakpoint": { "$value": "1180px", "$type": "dimension" },
+    "controlHeight": { "$value": "36px", "$type": "dimension" },
+    "compactControlHeight": { "$value": "28px", "$type": "dimension" }
   }
 }

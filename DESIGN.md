@@ -30,6 +30,8 @@ Os valores estruturados também estão em `design-tokens.json`.
 | `--rosa` | `#ff687c` | erro e destruição |
 | `--amarelo` | `#f2ca67` | aviso e pasta |
 
+Campos e botões padrão usam altura de 36 px e raio de 6 px; ações compactas usam 28 px e botões somente com ícone usam 34 px. Campos usam superfície plana; foco e validação distinguem ação e erro.
+
 ## Layout desktop
 
 - Topbar: 62 px.

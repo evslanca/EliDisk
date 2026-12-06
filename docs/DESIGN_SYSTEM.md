@@ -39,9 +39,11 @@ legadas de `style.css`):
 | `--ds-erro` (rosa) | erro, ação destrutiva, destino inválido |
 | `--ds-espaco-1..5` | escala de espaçamento (4/8/12/16/24) |
 | `--ds-raio-sm/md/lg/xl` | raios (8/10/14/18) |
+| `--ds-controle-altura`, `--ds-controle-altura-compacta`, `--ds-raio-controle` | dimensões consistentes para campos e ações |
 | `--ds-z-modal`, `--ds-z-sino`, `--ds-z-topo` | camadas: modal 200, notificações 80, topo 60 |
 
-Foco visível único: `box-shadow: var(--ds-foco)` em todo elemento interativo.
+Foco visível: `box-shadow: var(--ds-foco)` nos controles interativos; campos inválidos
+com `aria-invalid="true"` usam o anel de erro para manter o estado explícito.
 
 ### Leitura e alvos de interação
 
@@ -54,7 +56,7 @@ Foco visível único: `box-shadow: var(--ds-foco)` em todo elemento interativo.
 
 ### Botões
 Classes existentes mantidas: `.prim` (ação principal), `.sec` (neutro),
-`.perigo` (destrutiva). Estados: `:disabled`, `.carregando` (spinner, aplicado
+`.danger` / `.perigo` (destrutiva). Estados: `:disabled`, `.carregando` (spinner, aplicado
 por `chamarBruto` durante a chamada ao backend) e `.feito` (flash de sucesso).
 Botões herdam a fonte e o foco do DS; ações criadas por `criarBtn` e expansores
 definem `type="button"` para evitar submissões acidentais.
