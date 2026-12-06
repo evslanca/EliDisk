@@ -4,7 +4,7 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--fundo); color: var(--texto); font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
-body { display: flex; overflow: hidden; }
+body { display: grid; grid-template-columns: clamp(190px, 20vw, 250px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; overflow: hidden; }
 a { color: var(--ciano); text-decoration: none; }
 a:hover { text-decoration: underline; }
 .oculto { display: none !important; }
@@ -74,7 +74,7 @@ button:disabled { opacity: .5; cursor: wait; }
 .item .barra { grid-column: 1 / -1; height: 5px; }
 .aviso { background: #ffd34d14; border: 1px solid #ffd34d55; color: var(--amarelo); border-radius: 12px; padding: 12px 14px; font-size: 13px; }
 .log { background: var(--painel); border: 1px solid var(--borda); border-radius: 12px; padding: 14px; font: 12px Consolas, monospace; color: var(--suave); white-space: pre-wrap; min-height: 300px; max-height: 70vh; overflow: auto; margin: 0; }
-.toast { position: fixed; right: 20px; bottom: 20px; max-width: 420px; background: var(--painel2); border: 1px solid var(--ciano); border-radius: 12px; padding: 12px 16px; box-shadow: 0 8px 30px #0008; }
+.toast { position: fixed; right: 20px; bottom: 42px; max-width: 420px; background: var(--painel2); border: 1px solid var(--ciano); border-radius: 12px; padding: 12px 16px; box-shadow: 0 8px 30px #0008; }
 .toast.erro { border-color: var(--rosa); color: #ffc2d1; }
 
 @media (max-width: 820px) {

@@ -19,10 +19,16 @@
     </button>
     <span class="sinoRotulo">Notificações</span>
   </div>
+  <button id="btPaleta" class="paletaBtn" aria-label="Buscar ação (Ctrl+K)">
+    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+    <span>Buscar ação</span><kbd>Ctrl+K</kbd>
+  </button>
   <nav>
+    <div class="navRotulo">Principal</div>
     <button class="nav ativo" data-tela="unidade">Unidade</button>
     <button class="nav" data-tela="arquivos">Arquivos</button>
     <button class="nav" data-tela="sync">Sincronizar</button>
+    <div class="navRotulo">Sistema</div>
     <button class="nav" data-tela="ferramentas">Ferramentas</button>
     <button class="nav" data-tela="opcoes">Opções</button>
     <button class="nav" data-tela="registro">Registro</button>
@@ -246,7 +252,12 @@
     <div id="ferrBots" class="painelF oculto">
       <div class="cartao">
         <div class="tituloAjuda"><h2>Bots do Telegram</h2><button class="ajudaBtn" data-ajuda="bots" aria-label="Ajuda: Bots do Telegram">?</button></div>
-        <div class="convs" id="listaBots"><p class="vazio">Nenhum bot cadastrado.</p></div>
+        <div class="linha">
+          <input id="botFiltro" placeholder="Filtrar bot por nome ou @usuário..." spellcheck="false">
+          <button class="sec" id="btBotNovo">Novo bot</button>
+        </div>
+        <p class="dica" id="botsResumo"></p>
+        <div class="convs" id="listaBots"><p class="vazio">Carregando bots...</p></div>
       </div>
       <div class="cartao">
         <h2 id="botFormTitulo">Novo bot</h2>
@@ -454,6 +465,19 @@
 
   <div id="toast" class="toast oculto"></div>
 </main>
+
+  <footer id="statusBar" class="statusBar">
+    <span class="sbItem"><span id="sbDot" class="sbDot"></span><span id="sbStatus">Desconectado</span></span>
+    <span class="sbSep"></span>
+    <span class="sbItem" id="sbAtiv">Ocioso</span>
+    <span class="sbItem sbTaxa"><canvas id="sbSpark" width="72" height="16"></canvas><span id="sbTaxaTxt">0 B/s</span></span>
+    <span class="sbSpacer"></span>
+    <span class="sbItem" id="sbWinfsp">WinFsp —</span>
+    <span class="sbItem" id="sbRclone">rclone —</span>
+    <span class="sbItem" id="sbMcp">MCP —</span>
+    <span class="sbSep"></span>
+    <span class="sbItem sbVersao"><span id="sbVersao" class="versaoTag"></span> EliDisk</span>
+  </footer>
 <script type="module" src="app.js"></script>
 </body>
 </html>

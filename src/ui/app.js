@@ -199,6 +199,122 @@ async function janelaConflito(nomes, destino) {
   });
 }
 
+// ---------- barra de status + paleta Ctrl+K ----------
+let sbAmostras = [];
+let sbUltimoTotal = -1;
+let sbUltimoTs = Date.now();
+function renderStatusBar(s) {
+  const dot = $('sbDot');
+  if (!dot) return;
+  const rot = { desconectado: 'Desconectado', 'aguardando-qr': 'Aguardando QR', 'aguardando-codigo': 'Aguardando código', 'aguardando-senha': 'Aguardando 2FA', reconectando: 'Reconectando…', conectado: 'Conectado', montado: 'Unidade montada' };
+  $('sbStatus').textContent = rot[s.status] || s.status;
+  dot.className = 'sbDot' + (s.status === 'montado' ? ' montado' : s.status === 'conectado' ? ' on' : '');
+  const ats = s.activity || [];
+  $('sbAtiv').textContent = ats.length ? `${ats.length} transferência(s)` : s.sync && s.sync.rodando ? 'Sincronizando' : 'Ocioso';
+  $('sbWinfsp').textContent = 'WinFsp ' + (s.winfsp ? 'OK' : 'ausente');
+  $('sbRclone').textContent = 'rclone ' + (s.drive && s.drive.rcloneOk ? 'OK' : 'ausente');
+  $('sbMcp').textContent = 'MCP ' + (s.mcp && s.mcp.ativo ? 'ativo' : 'off');
+  $('sbVersao').textContent = s.versao ? 'v' + s.versao : '';
+  const agora = Date.now();
+  const total = ats.reduce((acc, b) => acc + (b.done || 0), 0);
+  if (sbUltimoTotal < 0) { sbUltimoTotal = total; sbUltimoTs = agora; return; }
+  const dt = (agora - sbUltimoTs) / 1000;
+  if (dt >= 0.9) {
+    const taxa = Math.max(0, (total - sbUltimoTotal) / dt);
+    sbAmostras.push(taxa);
+    if (sbAmostras.length > 36) sbAmostras.shift();
+    sbUltimoTotal = total;
+    sbUltimoTs = agora;
+    desenharSpark();
+  }
+}
+function desenharSpark() {
+  const cv = $('sbSpark');
+  if (!cv) return;
+  const ctx = cv.getContext('2d');
+  const W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+  const max = Math.max(1, ...sbAmostras);
+  ctx.fillStyle = '#3dff9a';
+  sbAmostras.forEach((v, i) => {
+    const h = Math.max(1, (v / max) * (H - 2));
+    ctx.fillRect(i * 2, H - h, 1.5, h);
+  });
+  const ult = sbAmostras[sbAmostras.length - 1] || 0;
+  const el = $('sbTaxaTxt');
+  if (el) el.textContent = fmt(ult) + '/s';
+}
+setInterval(() => { if (estado) renderStatusBar(estado); }, 1000);
+
+const ACOES_PALETA = [
+  { t: 'Montar unidade', d: 'Unidade', f: () => $('btMontar').click() },
+  { t: 'Desmontar unidade', d: 'Unidade', f: () => $('btDesmontar').click() },
+  { t: 'Abrir unidade no Explorer', d: 'Unidade', f: () => api.abrirUnidade() },
+  { t: 'Nova pasta', d: 'Arquivos', f: () => $('btNovaPasta').click() },
+  { t: 'Adicionar arquivos', d: 'Arquivos', f: () => $('btImportar').click() },
+  { t: 'Ir para Arquivos', d: 'Navegação', f: () => irParaTela('arquivos') },
+  { t: 'Ir para Sincronizar', d: 'Navegação', f: () => irParaTela('sync') },
+  { t: 'Sincronizar agora', d: 'Sincronização', f: () => $('btSincronizar').click() },
+  { t: 'Ir para Ferramentas', d: 'Navegação', f: () => irParaTela('ferramentas') },
+  { t: 'Ir para Opções', d: 'Navegação', f: () => irParaTela('opcoes') },
+  { t: 'Salvar opções', d: 'Opções', f: () => $('btSalvarOpc').click() },
+  { t: 'Ir para Registro', d: 'Navegação', f: () => irParaTela('registro') },
+  { t: 'Exportar registro', d: 'Registro', f: () => $('btLogExportar').click() },
+  { t: 'Rodar diagnóstico', d: 'Sistema', f: () => $('btDiag')?.click() },
+  { t: 'Instalar WinFsp', d: 'Sistema', f: () => instalarWinfspUI() },
+  { t: 'Abrir pasta de dados', d: 'Sistema', f: () => api.abrirDados() },
+  { t: 'Ver notificações', d: 'Sistema', f: () => $('btSino').click() },
+  { t: 'Sobre o EliDisk', d: 'Sistema', f: () => abrirSobreModal() },
+];
+let paletaSel = 0;
+function itensPaleta(q) {
+  const alvo = (q || '').trim().toLowerCase();
+  return ACOES_PALETA.filter((a) => !alvo || (a.t + ' ' + a.d).toLowerCase().includes(alvo));
+}
+function desenharPaleta(q) {
+  const lista = $('paletaLista');
+  if (!lista) return;
+  const itens = itensPaleta(q);
+  paletaSel = Math.min(paletaSel, Math.max(0, itens.length - 1));
+  lista.innerHTML = '';
+  if (!itens.length) { lista.innerHTML = '<p class="vazio">Nenhuma ação encontrada.</p>'; return; }
+  itens.forEach((a, i) => {
+    const b = document.createElement('button');
+    b.className = 'paletaItem' + (i === paletaSel ? ' sel' : '');
+    b.innerHTML = '<b></b><span></span>';
+    b.querySelector('b').textContent = a.t;
+    b.querySelector('span').textContent = a.d;
+    b.onclick = () => { fecharJanela(null); setTimeout(() => a.f(), 30); };
+    lista.appendChild(b);
+  });
+}
+async function abrirPaleta() {
+  paletaSel = 0;
+  const prom = abrirJanela({
+    titulo: 'Buscar ação',
+    corpoHtml: '<div id="paletaLista" class="paletaLista"></div>',
+    campo: { rotulo: 'O que você quer fazer?', valor: '', placeholder: 'montar, nova pasta, diagnóstico…' },
+    botoes: [{ texto: 'Fechar', tipo: 'sec', valor: 'cancelar' }],
+  });
+  desenharPaleta('');
+  const input = $('janelaCampo');
+  input.oninput = () => { paletaSel = 0; desenharPaleta(input.value); };
+  input.onkeydown = (e) => {
+    const itens = itensPaleta(input.value);
+    if (e.key === 'ArrowDown') { e.preventDefault(); paletaSel = Math.min(itens.length - 1, paletaSel + 1); desenharPaleta(input.value); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); paletaSel = Math.max(0, paletaSel - 1); desenharPaleta(input.value); }
+    else if (e.key === 'Enter') { const a = itens[paletaSel]; if (a) { fecharJanela(null); setTimeout(() => a.f(), 30); } }
+  };
+  await prom;
+}
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !janelaEstado) {
+    e.preventDefault();
+    abrirPaleta();
+  }
+});
+$('btPaleta').onclick = () => abrirPaleta();
+
 // ---------- ajudas contextuais (?): explicações fora da tela, sob demanda ----------
 const AJUDAS = {
   arquivos: {
@@ -535,6 +651,7 @@ function render(s) {
   if (vs) vs.textContent = s.versao ? 'v' + s.versao : '';
   renderSino();
   renderAlertas(s);
+  renderStatusBar(s);
   const logado = s.status === 'conectado' || s.status === 'montado';
   document.querySelector('nav').classList.toggle('oculto', !logado);
   $('usuario').innerHTML = s.user ? 'Conectado como<br><b></b>' : '';
@@ -908,7 +1025,14 @@ function desenharArquivos(r) {
   $('btVisao').textContent = visaoGrade ? 'Ver: Grade' : 'Ver: Lista';
   tab.innerHTML = '';
   if (!r.pastas.length && !r.itens.length) {
-    tab.innerHTML = `<p class="vazio">${arq.lixeira ? 'A lixeira está vazia.' : arq.busca ? 'Nada encontrado para esta busca.' : 'Pasta vazia. Use "Adicionar arquivos" ou crie uma pasta.'}</p>`;
+    const tituloVazio = arq.lixeira ? 'Lixeira vazia' : arq.busca ? 'Nada encontrado' : 'Nenhum arquivo aqui';
+    const textoVazio = arq.lixeira ? 'Itens excluídos aparecem aqui para restaurar.' : arq.busca ? 'Tente outro termo ou limpe a busca.' : 'Crie uma pasta ou adicione arquivos do Windows.';
+    const botoesVazios = !arq.lixeira && !arq.busca ? '<div class="acoes"><button class="sec" data-acao="nova">Nova pasta</button><button class="prim" data-acao="importar">Adicionar arquivos</button></div>' : '';
+    tab.innerHTML = `<div class="vazioEstado"><span class="vazioTitulo">${tituloVazio}</span><span>${textoVazio}</span>${botoesVazios}</div>`;
+    const bn = tab.querySelector('[data-acao="nova"]');
+    if (bn) bn.onclick = () => $('btNovaPasta').click();
+    const bi = tab.querySelector('[data-acao="importar"]');
+    if (bi) bi.onclick = () => $('btImportar').click();
   }
   for (const p of r.pastas || []) {
     const row = document.createElement('div');
@@ -1365,7 +1489,12 @@ function renderContas(lista) {
   if (assin === assinContas) return;
   assinContas = assin;
   const el = $('listaContas');
-  if (!lista.length) { el.innerHTML = '<p class="vazio">Nenhuma conta cadastrada. Adicione a primeira abaixo.</p>'; return; }
+  if (!lista.length) {
+    el.innerHTML = '<div class="vazioEstado"><span class="vazioTitulo">Nenhuma conta</span><span>Adicione a primeira conta abaixo.</span><div class="acoes"><button class="prim" data-acao="foco">Adicionar conta</button></div></div>';
+    const bf = el.querySelector('[data-acao="foco"]');
+    if (bf) bf.onclick = () => { $('contaNome').scrollIntoView({ behavior: 'smooth', block: 'center' }); $('contaNome').focus(); };
+    return;
+  }
   el.innerHTML = '';
   for (const c of lista) {
     const row = document.createElement('div');
@@ -1476,17 +1605,31 @@ $('btCloneCancelar').onclick = async () => {
 
 // ---- bots ----
 function renderBots(lista) {
-  const assin = JSON.stringify(lista);
+  const assin = JSON.stringify(lista) + '|' + ($('botFiltro')?.value || '');
   if (assin === assinBots) return;
   assinBots = assin;
   const el = $('listaBots');
-  if (!lista.length) { el.innerHTML = '<p class="vazio">Nenhum bot cadastrado. Crie um no @BotFather e adicione abaixo.</p>'; return; }
+  const ativos = lista.filter((b) => b.ativo).length;
+  const validados = lista.filter((b) => b.ultimoOk).length;
+  const comErro = lista.filter((b) => b.ultimoErro).length;
+  const resumo = $('botsResumo');
+  if (resumo) resumo.textContent = lista.length ? `${ativos} ativo(s) · ${validados} validado(s) · ${comErro} com erro` : '';
+  const filtro = ($('botFiltro')?.value || '').trim().toLowerCase();
+  const visiveis = filtro ? lista.filter((b) => (b.nome + ' ' + (b.username || '')).toLowerCase().includes(filtro)) : lista;
+  if (!lista.length) {
+    el.innerHTML = '<div class="vazioEstado"><span class="vazioTitulo">Nenhum bot</span><span>Crie um no @BotFather e cadastre abaixo.</span><div class="acoes"><button class="prim" data-acao="foco">Cadastrar bot</button></div></div>';
+    const bf = el.querySelector('[data-acao="foco"]');
+    if (bf) bf.onclick = () => { limparFormBot(); $('botNome').scrollIntoView({ behavior: 'smooth', block: 'center' }); setTimeout(() => $('botNome').focus(), 250); };
+    return;
+  }
+  if (!visiveis.length) { el.innerHTML = '<p class="vazio">Nenhum bot combina com o filtro.</p>'; return; }
   el.innerHTML = '';
-  for (const b of lista) {
+  for (const b of visiveis) {
     const row = document.createElement('div');
     row.className = 'conv';
     row.innerHTML = '<span class="info"><b></b><small></small><small class="erroBot"></small></span><span class="tag"></span><span class="acoesLinha"></span>';
-    row.querySelector('b').textContent = b.nome + (b.username ? ` (@${b.username})` : '');
+    const dotCls = !b.ativo ? '' : b.ultimoOk ? 'ok' : 'warn';
+    row.querySelector('b').innerHTML = `<span class="pontoStat ${dotCls}"></span>${esc(b.nome)}${b.username ? ` (@${esc(b.username)})` : ''}`;
     row.querySelector('small').textContent = `Token ${b.tokenMascarado} · ${b.comandos.length} comando(s)${b.chatPadrao ? ' · chat ' + b.chatPadrao : ''}`;
     const erro = row.querySelector('.erroBot');
     if (b.ultimoErro) { erro.textContent = 'Último erro: ' + b.ultimoErro; erro.style.color = 'var(--rosa)'; }
@@ -1535,6 +1678,8 @@ $('btBotSalvar').onclick = async () => {
   if (r) { toast(botEditando ? 'Bot atualizado.' : 'Bot criado.'); limparFormBot(); assinBots = ''; }
 };
 $('btBotCancelar').onclick = limparFormBot;
+$('botFiltro').addEventListener('input', () => { assinBots = ''; if (estado) renderBots(estado.bots || []); });
+$('btBotNovo').onclick = () => { limparFormBot(); $('botNome').scrollIntoView({ behavior: 'smooth', block: 'center' }); setTimeout(() => $('botNome').focus(), 250); };
 function limparFormBot() {
   botEditando = null;
   $('botFormTitulo').textContent = 'Novo bot';

@@ -100,6 +100,29 @@ button.feito { box-shadow: 0 0 0 2px var(--ds-ok), 0 6px 16px #00000059 !importa
 @keyframes ds-pulsa { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.14); } }
 .sinoRotulo { color: var(--ds-suave); font-size: 12px; }
 .versaoTag { color: var(--ds-acento); font-weight: 700; }
+.navRotulo { font-size: 10px; letter-spacing: .14em; text-transform: uppercase; color: var(--ds-suave); padding: 12px 12px 2px; }
+.paletaBtn { display: flex; align-items: center; gap: 8px; width: 100%; background: var(--ds-painel2); border: 1px solid var(--ds-borda); color: var(--ds-suave); border-radius: 9px; padding: 8px 10px; cursor: pointer; font: inherit; font-size: 12.5px; }
+.paletaBtn:hover { border-color: var(--ds-acento); color: var(--ds-texto); }
+.paletaBtn kbd { margin-left: auto; font: 600 10px Consolas, monospace; border: 1px solid var(--ds-borda); border-radius: 5px; padding: 1px 5px; color: var(--ds-suave); }
+.paletaLista { display: flex; flex-direction: column; gap: 4px; max-height: 300px; overflow: auto; }
+.paletaItem { display: flex; justify-content: space-between; gap: 12px; width: 100%; text-align: left; background: none; border: 1px solid transparent; border-radius: 9px; padding: 8px 10px; cursor: pointer; font: inherit; color: var(--ds-texto); }
+.paletaItem span { color: var(--ds-suave); font-size: 12px; }
+.paletaItem:hover, .paletaItem.sel { background: #22e1ff14; }
+.vazioEstado { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; border: 1.5px dashed var(--ds-borda); border-radius: var(--ds-raio-lg); padding: 26px 16px; color: var(--ds-suave); font-size: 13px; }
+.vazioEstado .vazioTitulo { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--ds-suave); }
+.vazioEstado .acoes { justify-content: center; margin-top: 4px; }
+.pontoStat { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; background: var(--ds-borda); vertical-align: 1px; }
+.pontoStat.ok { background: var(--ds-ok); }
+.pontoStat.warn { background: var(--ds-aviso); }
+.statusBar { grid-column: 1 / -1; grid-row: 2; display: flex; align-items: center; gap: 14px; height: 30px; padding: 0 14px; background: var(--ds-painel); border-top: 1px solid var(--ds-borda); font-size: 11.5px; letter-spacing: .04em; color: var(--ds-suave); overflow: hidden; white-space: nowrap; }
+.sbItem { display: inline-flex; align-items: center; gap: 6px; }
+.sbSep { width: 1px; height: 16px; background: var(--ds-borda); flex: none; }
+.sbSpacer { flex: 1; }
+.sbDot { width: 8px; height: 8px; border-radius: 50%; background: var(--ds-erro); flex: none; }
+.sbDot.on { background: var(--ds-ok); }
+.sbDot.montado { background: var(--ds-acento); }
+.sbTaxa canvas { display: block; }
+.sbVersao { color: var(--ds-texto); font-weight: 700; }
 
 /* ---------- painel de notificações (drawer) ---------- */
 .fundoNotificacoes {
