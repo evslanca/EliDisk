@@ -10,6 +10,7 @@ const INDEX_HTML: &str = include_str!("index.html");
 const DESIGN_SYSTEM_CSS: &str = include_str!("design-system.css");
 const STYLE_CSS: &str = include_str!("style.css");
 const APP_JS: &str = include_str!("app.js");
+const MEDIA_PLAYER_JS: &str = include_str!("media-player.js");
 const INJECT_JS: &str = include_str!("inject.js");
 const ICONE_PNG: &[u8] = include_bytes!("icon.png");
 
@@ -23,8 +24,8 @@ pub fn montar_html() -> String {
         &format!("<style>\n{DESIGN_SYSTEM_CSS}\n{STYLE_CSS}\n</style>"),
     );
     html = html.replace(
-        "<script type=\"module\" src=\"app.js\"></script>",
-        &format!("<script>\n{INJECT_JS}\n</script>\n<script>\n{APP_JS}\n</script>"),
+        "<script type=\"module\" src=\"app.js\"></script>\n<script src=\"media-player.js\"></script>",
+        &format!("<script>\n{INJECT_JS}\n</script>\n<script>\n{APP_JS}\n</script>\n<script>\n{MEDIA_PLAYER_JS}\n</script>"),
     );
     html = html.replace("src=\"icon.png\"", &format!("src=\"{icone_url}\""));
     html

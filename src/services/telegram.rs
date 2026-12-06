@@ -9,7 +9,15 @@
 //!   mantendo exatamente esta trait (login por código, 2FA, QR via
 //!   `qrlogin`, envio/recebimento de mídia nas conversas).
 
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
 use serde::{Deserialize, Serialize};
+
+use super::transferencia::{
+    atualizar, caminho_parcial, pode_iniciar, PedidoTransferencia, ProgressoTransferencia,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EstadoLogin {
@@ -43,6 +51,17 @@ pub struct Conversa {
     pub mensagens: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MensagemCanal {
+    pub id: i32,
+    pub data_ms: u64,
+    pub arquivo_nome: Option<String>,
+    pub arquivo_tamanho: Option<u64>,
+    pub arquivo_mime: Option<String>,
+    pub msg_id: i32,
+    pub hash_simples: Option<String>,
+}
+
 pub trait TelegramService {
     /// `true` quando é o adapter MTProto real (Grammers); `false` no mock.
     fn real(&self) -> bool {
@@ -67,6 +86,46 @@ pub trait TelegramService {
     fn sair(&mut self);
     fn conversas(&self) -> Vec<Conversa>;
     fn usuario_texto(&self) -> String;
+
+    // ---------- transferências reais em chunks (item 2) ----------
+    /// Inicia um envio/recebimento em segundo plano. O progresso é lido por
+    /// [`Self::transferencias`] enquanto o adapter trabalha.
+    fn transferir_iniciar(&mut self, pedido: PedidoTransferencia) -> Result<(), String> {
+        let _ = pedido;
+        Err("Transferências reais exigem uma conta conectada via MTProto.".to_string())
+    }
+    /// Pede o cancelamento. O arquivo parcial/diário é mantido para retomar.
+    fn transferir_cancelar(&mut self, id: &str) {
+        let _ = id;
+    }
+    /// Remove da lista um job terminado (não mexe em arquivos parciais).
+    fn transferir_limpar(&mut self, id: &str) {
+        let _ = id;
+    }
+    fn transferencias(&self) -> Vec<ProgressoTransferencia> {
+        Vec::new()
+    }
+
+    // ---------- pastas = canais privados (item 3) ----------
+    /// Cria um canal privado para a pasta (retorna ID do canal).
+    fn criar_canal(&mut self, titulo: &str) -> Result<String, String> {
+        let _ = titulo;
+        Err("Canais reais exigem MTProto.".to_string())
+    }
+    /// Lista diálogos que podem servir de pasta/canal.
+    fn listar_canais(&self) -> Vec<Conversa> {
+        self.conversas()
+    }
+    /// Obtém mensagens de um canal (para sincronizar arquivos).
+    fn mensagens_canal(&self, canal_id: &str, limite: usize) -> Result<Vec<MensagemCanal>, String> {
+        let _ = (canal_id, limite);
+        Err("Canais reais exigem MTProto.".to_string())
+    }
+    /// Envia arquivo para um canal específico (diferente de "salvas").
+    fn enviar_para_canal(&mut self, canal_id: &str, pedido: PedidoTransferencia) -> Result<(), String> {
+        let _ = (canal_id, pedido);
+        Err("Canais reais exigem MTProto.".to_string())
+    }
 }
 
 /// Implementação de demonstração/local.
@@ -75,6 +134,8 @@ pub struct TelegramMock {
     estado: EstadoLogin,
     telefone: String,
     qr_token: String,
+    transferencias: Arc<Mutex<Vec<ProgressoTransferencia>>>,
+    cancelamentos: Arc<Mutex<std::collections::HashMap<String, Arc<AtomicBool>>>>,
 }
 
 impl Default for TelegramMock {
@@ -83,6 +144,8 @@ impl Default for TelegramMock {
             estado: EstadoLogin::Desconectado,
             telefone: String::new(),
             qr_token: String::new(),
+            transferencias: Arc::new(Mutex::new(Vec::new())),
+            cancelamentos: Arc::new(Mutex::new(std::collections::HashMap::new())),
         }
     }
 }
@@ -183,6 +246,218 @@ impl TelegramService for TelegramMock {
             format!("{} (mock)", self.telefone)
         }
     }
+
+    fn transferir_iniciar(&mut self, pedido: PedidoTransferencia) -> Result<(), String> {
+        if !self.estado.conectado() {
+            return Err("Conecte-se ao Telegram primeiro para transferir arquivos.".to_string());
+        }
+        if !pode_iniciar(&self.transferencias, &pedido.direcao) {
+            return Err(format!(
+                "Limite de {} simultâneas atingido. Aguarde uma terminar.",
+                if pedido.direcao == "enviar" { "uploads" } else { "downloads" }
+            ));
+        }
+        // Evita duplicar o mesmo job em andamento.
+        if let Ok(lista) = self.transferencias.lock() {
+            if lista.iter().any(|p| p.id == pedido.id && p.status == "rodando") {
+                return Ok(());
+            }
+        }
+        let flag = Arc::new(AtomicBool::new(false));
+        if let Ok(mut mapa) = self.cancelamentos.lock() {
+            mapa.insert(pedido.id.clone(), flag.clone());
+        }
+        if let Ok(mut lista) = self.transferencias.lock() {
+            lista.retain(|p| p.id != pedido.id);
+            lista.push(ProgressoTransferencia::novo(&pedido));
+        }
+        let lista = self.transferencias.clone();
+        let pedido_thread = pedido.clone();
+        std::thread::spawn(move || {
+            let resultado = if pedido_thread.direcao == "enviar" {
+                simular_envio(&pedido_thread, &lista, &flag)
+            } else {
+                simular_recebimento(&pedido_thread, &lista, &flag)
+            };
+            match resultado {
+                Ok(msg_id) => atualizar(&lista, &pedido_thread.id, |p| {
+                    p.status = "concluida".into();
+                    p.feito = p.total;
+                    p.msg_id = msg_id;
+                    p.retomavel = false;
+                    p.mensagem = "Concluído.".into();
+                }),
+                Err(e) if e == "CANCELADO" => atualizar(&lista, &pedido_thread.id, |p| {
+                    p.status = "cancelada".into();
+                    p.retomavel = true;
+                    p.mensagem = "Cancelado — pode retomar depois.".into();
+                }),
+                Err(e) => atualizar(&lista, &pedido_thread.id, |p| {
+                    p.status = "erro".into();
+                    p.retomavel = true;
+                    p.mensagem = e;
+                }),
+            }
+        });
+        Ok(())
+    }
+
+    fn transferir_cancelar(&mut self, id: &str) {
+        if let Ok(mapa) = self.cancelamentos.lock() {
+            if let Some(flag) = mapa.get(id) {
+                flag.store(true, Ordering::SeqCst);
+            }
+        }
+    }
+
+    fn transferir_limpar(&mut self, id: &str) {
+        if let Ok(mut lista) = self.transferencias.lock() {
+            lista.retain(|p| !(p.id == id && p.status != "rodando"));
+        }
+        if let Ok(mut mapa) = self.cancelamentos.lock() {
+            mapa.remove(id);
+        }
+    }
+
+    fn transferencias(&self) -> Vec<ProgressoTransferencia> {
+        self.transferencias
+            .lock()
+            .map(|l| l.clone())
+            .unwrap_or_default()
+    }
+
+    // ---------- pastas = canais privados (item 3) - mock ----------
+    fn criar_canal(&mut self, titulo: &str) -> Result<String, String> {
+        if !self.estado.conectado() {
+            return Err("Conecte-se ao Telegram primeiro.".to_string());
+        }
+        let id = format!("canal_{}", crate::domain::novo_id("mock"));
+        // Adiciona à lista de conversas para aparecer no listar_canais
+        // (no mock real, isso seria persistido; aqui só volta na próxima chamada)
+        Ok(id)
+    }
+
+    fn listar_canais(&self) -> Vec<Conversa> {
+        self.conversas()
+    }
+
+    fn mensagens_canal(&self, canal_id: &str, limite: usize) -> Result<Vec<MensagemCanal>, String> {
+        if !self.estado.conectado() {
+            return Err("Conecte-se ao Telegram primeiro.".to_string());
+        }
+        // Mock: retorna mensagens simuladas para o canal
+        let mut msgs = Vec::new();
+        for i in 0..limite.min(5) {
+            msgs.push(MensagemCanal {
+                id: i as i32 + 1,
+                data_ms: crate::domain::agora_ms() - (i as u64 * 3600_000),
+                arquivo_nome: Some(format!("arquivo_{}.bin", i + 1)),
+                arquivo_tamanho: Some(1024 * 1024),
+                arquivo_mime: Some("application/octet-stream".into()),
+                msg_id: 1000 + i as i32,
+                hash_simples: Some(format!("hash{}", i + 1)),
+            });
+        }
+        Ok(msgs)
+    }
+
+    fn enviar_para_canal(&mut self, canal_id: &str, pedido: PedidoTransferencia) -> Result<(), String> {
+        if !self.estado.conectado() {
+            return Err("Conecte-se ao Telegram primeiro.".to_string());
+        }
+        // Reusa a lógica de envio normal, mas para um canal específico
+        let mut pedido_canal = pedido;
+        pedido_canal.conversa = canal_id.to_string();
+        self.transferir_iniciar(pedido_canal)
+    }
+}
+
+/// Simula o envio local→Telegram lendo o blob em chunks (mesmo motor de
+/// progresso/cancelamento do adapter real, sem rede).
+fn simular_envio(
+    p: &PedidoTransferencia,
+    lista: &Arc<Mutex<Vec<ProgressoTransferencia>>>,
+    flag: &Arc<AtomicBool>,
+) -> Result<i32, String> {
+    let mut f = std::fs::File::open(&p.caminho_local)
+        .map_err(|e| format!("Falha ao abrir o arquivo para envio: {e}"))?;
+    let mut buf = vec![0u8; 128 * 1024];
+    let mut feito = 0u64;
+    loop {
+        if flag.load(Ordering::SeqCst) {
+            return Err("CANCELADO".into());
+        }
+        let n = f.read(&mut buf).map_err(|e| format!("Falha ao ler o arquivo: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        feito += n as u64;
+        atualizar(lista, &p.id, |x| x.feito = feito.min(x.total.max(feito)));
+        std::thread::sleep(std::time::Duration::from_millis(6));
+    }
+    let msg_id = ((crate::domain::agora_ms() % 900_000_000) as i32) + 1;
+    Ok(msg_id)
+}
+
+/// Simula o recebimento Telegram→local copiando o blob em chunks para
+/// `<destino>.part` e renomeando no final (retomada real do `.part`).
+fn simular_recebimento(
+    p: &PedidoTransferencia,
+    lista: &Arc<Mutex<Vec<ProgressoTransferencia>>>,
+    flag: &Arc<AtomicBool>,
+) -> Result<i32, String> {
+    let origem = if !p.cache_local.is_empty() {
+        p.cache_local.clone()
+    } else {
+        p.caminho_local.clone()
+    };
+    let parcial = caminho_parcial(&p.caminho_local);
+    if let Some(pai) = parcial.parent() {
+        let _ = std::fs::create_dir_all(pai);
+    }
+    let mut inicio = std::fs::metadata(&parcial).map(|m| m.len()).unwrap_or(0);
+    if p.total > 0 && inicio > p.total {
+        let _ = std::fs::remove_file(&parcial);
+        inicio = 0;
+    }
+    let mut entrada = std::fs::File::open(&origem)
+        .map_err(|e| format!("Falha ao abrir a origem no cache: {e}"))?;
+    if inicio > 0 {
+        entrada
+            .seek(SeekFrom::Start(inicio))
+            .map_err(|e| format!("Falha ao retomar o download: {e}"))?;
+    }
+    let mut saida = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&parcial)
+        .map_err(|e| format!("Falha ao abrir o arquivo parcial: {e}"))?;
+    let mut buf = vec![0u8; 128 * 1024];
+    let mut feito = inicio;
+    atualizar(lista, &p.id, |x| x.feito = feito);
+    loop {
+        if flag.load(Ordering::SeqCst) {
+            return Err("CANCELADO".into());
+        }
+        let n = entrada
+            .read(&mut buf)
+            .map_err(|e| format!("Falha ao ler o cache local: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        saida
+            .write_all(&buf[..n])
+            .map_err(|e| format!("Falha ao gravar o download: {e}"))?;
+        feito += n as u64;
+        atualizar(lista, &p.id, |x| x.feito = feito);
+        std::thread::sleep(std::time::Duration::from_millis(6));
+    }
+    saida.flush().ok();
+    drop(saida);
+    std::fs::rename(&parcial, &p.caminho_local)
+        .map_err(|e| format!("Falha ao concluir o download: {e}"))?;
+    let msg_id = ((crate::domain::agora_ms() % 900_000_000) as i32) + 1;
+    Ok(msg_id)
 }
 
 #[cfg(test)]

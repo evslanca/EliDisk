@@ -10,7 +10,7 @@ use base64::Engine as _;
 use serde_json::{json, Value};
 
 use crate::domain::config::ConversaSync;
-use crate::domain::models::{BotConfig, ContaTelegram};
+use crate::domain::models::{Arquivo, BotConfig, ContaTelegram};
 use crate::domain::{agora_ms, caminho_pai, normalizar_caminho_virtual, pasta_dados_padrao, Config};
 use crate::infra::store::IndexStore;
 use crate::services::clone::CloneJob;
@@ -20,6 +20,8 @@ use crate::services::mount::{
 use crate::services::registro::Registro;
 use crate::services::telegram::{EstadoLogin, TelegramMock, TelegramService};
 use crate::services::telegram_grammers::TelegramGrammers;
+use std::collections::HashMap;
+use crate::services::transferencia::{limpar_orfaos, rodando, PedidoTransferencia};
 use crate::services::webdav::{WebDavServer, WebDavState};
 use crate::services::{bots, diagnostico, drive, sync, winfsp};
 
@@ -37,7 +39,9 @@ struct Atividade {
 pub struct Backend {
     pub config: Config,
     pub store: Arc<Mutex<IndexStore>>,
-    pub telegram: Box<dyn TelegramService>,
+    /// Múltiplos adapters Telegram (um por conta com credenciais).
+    /// Chave = ID da conta. A conta ativa é `config.conta_ativa`.
+    pub telegram: HashMap<String, Box<dyn TelegramService>>,
     pub montador: Montador,
     pub dav: Option<WebDavServer>,
     pub clone: Option<CloneJob>,
@@ -73,6 +77,8 @@ pub struct Backend {
     /// Última escolha do seletor de arquivos (para retentar após resolver conflito sem reabrir o diálogo).
     ultimo_import_lote: Vec<std::path::PathBuf>,
     atividade: Vec<Atividade>,
+    /// Jobs de transferência já refletidos no índice/registro (evita duplicar).
+    transferencias_aplicadas: std::collections::HashSet<String>,
 }
 
 impl Backend {
@@ -93,10 +99,33 @@ impl Backend {
         if reconectando {
             registro.info("telegram", "Sessão salva encontrada: reconectando automaticamente...");
         }
+        let mut telegram: HashMap<String, Box<dyn TelegramService>> = HashMap::new();
+        // Cria um serviço para cada conta que tenha credenciais; mock para as demais
+        for conta in &config.contas {
+            let service: Box<dyn TelegramService> = if !conta.api_id.trim().is_empty() && !conta.api_hash.trim().is_empty() {
+                match conta.api_id.trim().parse::<i32>() {
+                    Ok(api_id) => {
+                        let session_dir = std::path::Path::new(&config.pasta_dados).join("sessions");
+                        let _ = std::fs::create_dir_all(&session_dir);
+                        let session_path = session_dir.join(format!("{}.session", conta.id));
+                        Box::new(TelegramGrammers::novo(api_id, conta.api_hash.clone(), session_path))
+                    }
+                    Err(_) => Box::new(TelegramMock::default()),
+                }
+            } else {
+                Box::new(TelegramMock::default())
+            };
+            telegram.insert(conta.id.clone(), service);
+        }
+        // Garante que a conta ativa tenha um serviço (mock se não existir)
+        if !telegram.contains_key(&config.conta_ativa) {
+            telegram.insert(config.conta_ativa.clone(), Box::new(TelegramMock::default()));
+        }
+
         let mut b = Self {
             config,
             store: Arc::new(Mutex::new(store)),
-            telegram: Box::new(TelegramMock::default()),
+            telegram,
             montador: Montador::default(),
             dav: None,
             clone: None,
@@ -126,6 +155,7 @@ impl Backend {
             clipboard: Vec::new(),
             ultimo_import_lote: Vec::new(),
             atividade: Vec::new(),
+            transferencias_aplicadas: std::collections::HashSet::new(),
         };
         b.atualizar_letras();
         b.registro.info(
@@ -136,10 +166,17 @@ impl Backend {
                 "WinFsp ausente: a unidade usará o modo nativo (limite de 50 MB) até instalar."
             },
         );
+        // Migra config legado (telefone/api_id/api_hash soltos) para contas
         if b.config.contas.is_empty() && !b.config.telefone.trim().is_empty() {
             b.garantir_conta_legada();
         }
-        b.atualizar_servico_telegram();
+        // Restaura sessão da conta ativa se houver
+        let conta_ativa_id = b.config.conta_ativa.clone();
+        if let Some(ativa) = b.config.contas.iter().find(|c| c.id == conta_ativa_id) {
+            if ativa.sessao_salva {
+                b.telegram.get_mut(&conta_ativa_id).map(|s| s.restaurar_sessao(&ativa.telefone));
+            }
+        }
         b
     }
 
@@ -169,6 +206,20 @@ impl Backend {
         self.config.contas.iter().find(|c| c.id == self.config.conta_ativa)
     }
 
+    /// Retorna o serviço Telegram da conta ativa (mutable).
+    fn telegram_ativo(&mut self) -> &mut dyn TelegramService {
+        // Usa entry API para obter ou criar o serviço atomicamente
+        self.telegram
+            .entry(self.config.conta_ativa.clone())
+            .or_insert_with(|| Box::new(TelegramMock::default()))
+            .as_mut()
+    }
+
+    /// Retorna o serviço Telegram da conta ativa (imutável).
+    fn telegram_ativo_ref(&self) -> Option<&dyn TelegramService> {
+        self.telegram.get(&self.config.conta_ativa).map(|b| b.as_ref())
+    }
+
     fn atualizar_conta_ativa(&mut self) {
         let telefone = self.config.telefone.clone();
         let salva = self.config.sessao_salva;
@@ -185,31 +236,32 @@ impl Backend {
     }
 
     fn conectado(&self) -> bool {
-        self.telegram.estado().conectado()
+        self.telegram_ativo_ref().map(|t| t.estado().conectado()).unwrap_or(false)
     }
 
     fn status(&self) -> &'static str {
         if self.reconectando {
             return "reconectando";
         }
-        match self.telegram.estado() {
-            EstadoLogin::Desconectado => {
+        match self.telegram_ativo_ref().map(|t| t.estado()) {
+            Some(EstadoLogin::Desconectado) => {
                 if self.sem_rede {
                     "reconectando"
                 } else {
                     "desconectado"
                 }
             }
-            EstadoLogin::AguardandoQr => "aguardando-qr",
-            EstadoLogin::AguardandoCodigo => "aguardando-codigo",
-            EstadoLogin::AguardandoSenha => "aguardando-senha",
-            EstadoLogin::Conectado => {
+            Some(EstadoLogin::AguardandoQr) => "aguardando-qr",
+            Some(EstadoLogin::AguardandoCodigo) => "aguardando-codigo",
+            Some(EstadoLogin::AguardandoSenha) => "aguardando-senha",
+            Some(EstadoLogin::Conectado) => {
                 if self.montador.montado() {
                     "montado"
                 } else {
                     "conectado"
                 }
             }
+            None => "desconectado",
         }
     }
 
@@ -368,12 +420,17 @@ impl Backend {
             })
             .collect();
 
+        let tel = self.telegram_ativo_ref();
+        let ativa = self.conta_ativa();
+        let mtproto = tel.map(|t| t.real()).unwrap_or(false);
         json!({
             "status": self.status(),
             "user": if conectado {
                 json!({
-                    "name": self.conta_ativa().map(|c| c.nome.clone()).unwrap_or_else(|| "Conta EliDisk".into()),
-                    "phone": self.telegram.telefone(),
+                    "name": ativa.as_ref().map(|c| c.nome.clone()).unwrap_or_else(|| "Conta EliDisk".into()),
+                    "phone": tel.map(|t| t.telefone()).unwrap_or(""),
+                    "mtproto": mtproto,
+                    "contaId": ativa.as_ref().map(|c| c.id.clone()).unwrap_or_default(),
                 })
             } else {
                 Value::Null
@@ -393,6 +450,7 @@ impl Backend {
             "miniaturas": miniaturas,
             "previas": { "bytes": self.previas_bytes, "arquivos": self.previas_arquivos },
             "activity": atividades,
+            "transferencias": self.telegram_ativo_ref().map(|t| t.transferencias()).unwrap_or_default(),
             "log": log,
             "sync": {
                 "rodando": self.sync_rodando,
@@ -412,6 +470,10 @@ impl Backend {
                 "remote": self.config.drive_remote,
                 "pasta": self.config.drive_pasta,
                 "rcloneOk": self.rclone_ok,
+            },
+            "webdav": {
+                "porta": self.dav.as_ref().map(|d| d.porta).unwrap_or(0),
+                "token": self.config.token_webdav.clone(),
             },
             "categorias": &self.config.categorias,
             "clipboard": self.clipboard.len(),
@@ -450,7 +512,7 @@ impl Backend {
         if self.reconectando && agora >= self.reconectar_em_ms {
             self.reconectando = false;
             let telefone = self.config.telefone.clone();
-            self.telegram.restaurar_sessao(&telefone);
+            self.telegram_ativo().restaurar_sessao(&telefone);
             if self.conectado() {
                 self.log("ok", "telegram", "Sessão restaurada automaticamente.");
                 self.ao_entrar();
@@ -460,22 +522,26 @@ impl Backend {
         }
 
         // QR: sonda a cada ~2,5s (mock conecta sozinho; real aguarda o scan).
-        if self.telegram.estado() == &EstadoLogin::AguardandoQr
-            && self.qr_iniciado_ms > 0
-            && agora.saturating_sub(self.qr_iniciado_ms) > 2_500
-        {
-            match self.telegram.confirmar_qr() {
+        let precisa_confirmar_qr = self.telegram_ativo_ref().map(|t| {
+            t.estado() == &EstadoLogin::AguardandoQr
+                && self.qr_iniciado_ms > 0
+                && agora.saturating_sub(self.qr_iniciado_ms) > 2_500
+        }).unwrap_or(false);
+        
+        if precisa_confirmar_qr {
+            let is_real = self.telegram_ativo_ref().map(|t| t.real()).unwrap_or(false);
+            match self.telegram_ativo().confirmar_qr() {
                 Ok(()) => {
                     self.qr_iniciado_ms = 0;
                     self.qr_data_url = None;
-                    if self.telegram.real() {
+                    if is_real {
                         self.log("ok", "telegram", "QR Code lido — conectado via MTProto.");
                     } else {
                         self.log("ok", "telegram", "QR Code lido (demonstração) — conectado.");
                     }
                     self.ao_entrar();
                 }
-                Err(_) if self.telegram.estado() != &EstadoLogin::AguardandoQr => {
+                Err(_) if self.telegram_ativo_ref().map(|t| t.estado()) != Some(&EstadoLogin::AguardandoQr) => {
                     // Expirou/cancelado no adapter: limpa para gerar outro.
                     self.qr_iniciado_ms = 0;
                     self.qr_data_url = None;
@@ -639,6 +705,136 @@ impl Backend {
         }
 
         self.atividade.retain(|a| a.expira_ms > agora);
+        self.sincronizar_transferencias();
+        limpar_orfaos(&self.config.pasta_dados);
+    }
+
+    /// Reflete no índice e no registro o resultado dos jobs de transferência.
+    fn sincronizar_transferencias(&mut self) {
+        let atuais = self.telegram_ativo_ref().map(|t| t.transferencias()).unwrap_or_default();
+        for t in &atuais {
+            if t.status == "rodando" {
+                continue;
+            }
+            if !self.transferencias_aplicadas.insert(t.id.clone()) {
+                continue;
+            }
+            match t.status.as_str() {
+                "concluida" if t.direcao == "enviar" => {
+                    let mut store = self.store.lock().unwrap();
+                    if let Some(a) = store
+                        .arquivos
+                        .iter_mut()
+                        .find(|a| a.caminho == t.caminho_virtual)
+                    {
+                        a.msg_id = t.msg_id;
+                        a.origem = "telegram".into();
+                        if a.conversa.is_empty() {
+                            a.conversa = t.conversa.clone();
+                        }
+                        a.atualizado_ms = agora_ms();
+                        store.salvar(&self.config.pasta_dados);
+                    }
+                    drop(store);
+                    self.log(
+                        "ok",
+                        "telegram",
+                        format!("Enviado ao Telegram: \"{}\" (msg {}).", t.nome, t.msg_id),
+                    );
+                }
+                "concluida" => {
+                    self.log("ok", "telegram", format!("Baixado do Telegram: \"{}\".", t.nome));
+                }
+                "erro" => {
+                    self.log(
+                        "aviso",
+                        "telegram",
+                        format!("Transferência de \"{}\" falhou: {}", t.nome, t.mensagem),
+                    );
+                }
+                "cancelada" => {
+                    self.log(
+                        "info",
+                        "telegram",
+                        format!("Transferência de \"{}\" cancelada — pode retomar.", t.nome),
+                    );
+                }
+                _ => {}
+            }
+        }
+        if self.transferencias_aplicadas.len() > 400 {
+            self.transferencias_aplicadas.clear();
+        }
+    }
+
+    /// Coloca um arquivo do índice na fila de envio para o Telegram.
+    fn iniciar_envio_arquivo(&mut self, arq: &Arquivo) {
+        if !self.conectado() {
+            return;
+        }
+        let blob = IndexStore::pasta_storage(&self.config.pasta_dados).join(&arq.blob);
+        if !blob.is_file() {
+            return;
+        }
+        let total = std::fs::metadata(&blob).map(|m| m.len()).unwrap_or(arq.tamanho);
+        let pedido = PedidoTransferencia {
+            id: crate::domain::novo_id("trf"),
+            direcao: "enviar".into(),
+            nome: arq.nome.clone(),
+            caminho_virtual: arq.caminho.clone(),
+            caminho_local: blob.to_string_lossy().to_string(),
+            cache_local: String::new(),
+            conversa: if arq.conversa.is_empty() {
+                "salvas".into()
+            } else {
+                arq.conversa.clone()
+            },
+            total,
+            msg_id: arq.msg_id,
+            pasta_dados: self.config.pasta_dados.clone(),
+            chave: format!("{}-{}", arq.hash_simples, total),
+        };
+        match self.telegram_ativo().transferir_iniciar(pedido) {
+            Ok(()) => self.log(
+                "info",
+                "telegram",
+                format!("Enviando \"{}\" em chunks ({})...", arq.nome, crate::domain::tamanho_humano(total)),
+            ),
+            Err(e) => self.log(
+                "aviso",
+                "telegram",
+                format!("Envio de \"{}\" não iniciado: {e}", arq.nome),
+            ),
+        }
+    }
+
+    /// Inicia o download de um arquivo do Telegram para um caminho local.
+    fn iniciar_download_arquivo(&mut self, arq: &Arquivo, destino: &str) -> Result<(), String> {
+        let cache = IndexStore::pasta_storage(&self.config.pasta_dados).join(&arq.blob);
+        let pedido = PedidoTransferencia {
+            id: crate::domain::novo_id("trf"),
+            direcao: "receber".into(),
+            nome: arq.nome.clone(),
+            caminho_virtual: arq.caminho.clone(),
+            caminho_local: destino.to_string(),
+            cache_local: cache.to_string_lossy().to_string(),
+            conversa: if arq.conversa.is_empty() {
+                "salvas".into()
+            } else {
+                arq.conversa.clone()
+            },
+            total: arq.tamanho,
+            msg_id: arq.msg_id,
+            pasta_dados: self.config.pasta_dados.clone(),
+            chave: format!("{}-{}", arq.hash_simples, arq.tamanho),
+        };
+        self.telegram_ativo().transferir_iniciar(pedido)?;
+        self.log(
+            "info",
+            "telegram",
+            format!("Baixando \"{}\" em chunks para {destino}...", arq.nome),
+        );
+        Ok(())
     }
 
     fn iniciar_sync(&mut self, origem: &str) {
@@ -648,7 +844,7 @@ impl Backend {
     }
 
     fn ao_entrar(&mut self) {
-        self.config.telefone = self.telegram.telefone().to_string();
+        self.config.telefone = self.telegram_ativo_ref().map(|t| t.telefone()).unwrap_or("").to_string();
         self.config.sessao_salva = true;
         if self.config.contas.is_empty() {
             self.garantir_conta_legada();
@@ -666,7 +862,7 @@ impl Backend {
         self.log(
             "ok",
             "telegram",
-            if self.telegram.real() {
+            if self.telegram_ativo_ref().map(|t| t.real()).unwrap_or(false) {
                 "Conectado ao Telegram (MTProto)."
             } else {
                 "Conectado ao Telegram (modo demonstração)."
@@ -712,6 +908,9 @@ impl Backend {
         if clonando || self.sync_rodando {
             return true;
         }
+        if self.telegram_ativo_ref().map(|t| t.transferencias()).unwrap_or_default().iter().any(rodando) {
+            return true;
+        }
         let agora = agora_ms();
         self.atividade.iter().any(|a| {
             a.expira_ms > agora
@@ -752,13 +951,13 @@ impl Backend {
                 let bruto = a0.and_then(|v| v.as_str()).unwrap_or("");
                 let telefone = normalizar_telefone(bruto)
                     .ok_or_else(|| "Número de telefone inválido. Digite com DDD, ex.: +55 00 00000-0000".to_string())?;
-                self.telegram.iniciar_codigo(&telefone)?;
+                self.telegram_ativo().iniciar_codigo(&telefone)?;
                 self.config.telefone = telefone.clone();
                 self.config.salvar();
                 self.log(
                     "info",
                     "telegram",
-                    if self.telegram.real() {
+                    if self.telegram_ativo_ref().map(|t| t.real()).unwrap_or(false) {
                         format!("Código de login solicitado via MTProto para {telefone}.")
                     } else {
                         format!("Código de login solicitado para {telefone} (demonstração).")
@@ -769,8 +968,8 @@ impl Backend {
 
             "entrar" => {
                 let codigo = a0.and_then(|v| v.as_str()).unwrap_or("");
-                self.telegram.confirmar_codigo(codigo)?;
-                if self.telegram.estado() == &EstadoLogin::AguardandoSenha {
+                self.telegram_ativo().confirmar_codigo(codigo)?;
+                if self.telegram_ativo_ref().map(|t| t.estado()) == Some(&EstadoLogin::AguardandoSenha) {
                     self.log("info", "telegram", "Conta com verificação em duas etapas: aguardando senha.");
                     return Ok(json!({ "needPassword": true }));
                 }
@@ -780,19 +979,19 @@ impl Backend {
 
             "senha" => {
                 let senha = a0.and_then(|v| v.as_str()).unwrap_or("");
-                self.telegram.confirmar_senha(senha)?;
+                self.telegram_ativo().confirmar_senha(senha)?;
                 self.ao_entrar();
                 Ok(json!(true))
             }
 
             "qrIniciar" => {
-                let token = self.telegram.iniciar_qr()?;
+                let token = self.telegram_ativo().iniciar_qr()?;
                 self.qr_data_url = gerar_qr_data_url(&token);
                 self.qr_iniciado_ms = agora_ms();
                 self.log(
                     "info",
                     "telegram",
-                    if self.telegram.real() {
+                    if self.telegram_ativo_ref().map(|t| t.real()).unwrap_or(false) {
                         "QR Code gerado via MTProto — escaneie com o celular para conectar."
                     } else {
                         "QR Code gerado (demonstração: conecta sozinho em alguns segundos)."
@@ -802,14 +1001,14 @@ impl Backend {
             }
 
             "qrCancelar" => {
-                self.telegram.cancelar_qr();
+                self.telegram_ativo().cancelar_qr();
                 self.qr_data_url = None;
                 self.qr_iniciado_ms = 0;
                 Ok(json!(true))
             }
 
             "pararReconexao" => {
-                self.telegram.sair();
+                self.telegram_ativo().sair();
                 self.qr_data_url = None;
                 self.qr_iniciado_ms = 0;
                 self.sem_rede = false;
@@ -944,7 +1143,7 @@ impl Backend {
 
             "sair" => {
                 self.desmontar_interno();
-                self.telegram.sair();
+                self.telegram_ativo().sair();
                 self.qr_data_url = None;
                 self.qr_iniciado_ms = 0;
                 self.reconectando = false;
@@ -1202,6 +1401,65 @@ impl Backend {
                 }
                 Ok(json!(ok))
             }
+            "transferenciasListar" => Ok(json!(self.telegram_ativo_ref().map(|t| t.transferencias()).unwrap_or_default())),
+            "transferenciaCancelar" => {
+                let id = a0.and_then(|v| v.as_str()).unwrap_or("");
+                self.telegram_ativo().transferir_cancelar(id);
+                self.log("info", "telegram", "Cancelamento de transferência solicitado.");
+                Ok(json!(true))
+            }
+            "transferenciaLimpar" => {
+                let id = a0.and_then(|v| v.as_str()).unwrap_or("");
+                self.telegram_ativo().transferir_limpar(id);
+                Ok(json!(true))
+            }
+            "arquivoEnviar" => {
+                let caminho = a0.and_then(|v| v.as_str()).unwrap_or("");
+                if !self.conectado() {
+                    return Err("Conecte-se ao Telegram para enviar arquivos.".to_string());
+                }
+                let arq = {
+                    let store = self.store.lock().unwrap();
+                    store.por_caminho(caminho).cloned()
+                };
+                let Some(arq) = arq else {
+                    return Err("Arquivo não encontrado no índice.".to_string());
+                };
+                if let Some(t) = self
+                    .telegram_ativo_ref()
+                    .map(|t| t.transferencias())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .find(|t| t.caminho_virtual == arq.caminho && t.direcao == "enviar" && t.status == "rodando")
+                {
+                    return Ok(json!({ "id": t.id, "jaRodando": true }));
+                }
+                self.iniciar_envio_arquivo(&arq);
+                Ok(json!({ "id": "", "jaRodando": false }))
+            }
+            "arquivoBaixar" => {
+                let caminho = a0.and_then(|v| v.as_str()).unwrap_or("");
+                let arq = {
+                    let store = self.store.lock().unwrap();
+                    store.por_caminho(caminho).cloned()
+                };
+                let Some(arq) = arq else {
+                    return Err("Arquivo não encontrado no índice.".to_string());
+                };
+                if !self.conectado() || arq.msg_id <= 0 {
+                    return Err(
+                        "Este arquivo ainda não está no Telegram (envie primeiro) ou você está desconectado."
+                            .to_string(),
+                    );
+                }
+                let destino = rfd::FileDialog::new().set_file_name(&arq.nome).save_file();
+                let Some(destino) = destino else {
+                    return Ok(json!(false));
+                };
+                let destino_txt = destino.display().to_string();
+                self.iniciar_download_arquivo(&arq, &destino_txt)?;
+                Ok(json!(destino_txt))
+            }
             "arquivoMover" => {
                 let o = a0.cloned().unwrap_or_else(|| json!({}));
                 let caminho = o.get("caminho").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -1409,6 +1667,7 @@ impl Backend {
                     arq
                 };
                 self.log("ok", "app", format!("Importado: {} ({}).", arq.caminho, crate::domain::tamanho_humano(arq.tamanho)));
+                self.iniciar_envio_arquivo(&arq);
                 Ok(json!(arquivo_json(&arq)))
             }
             "importarArquivos" => {
@@ -1443,6 +1702,7 @@ impl Backend {
                     return Ok(json!(Vec::<String>::new()));
                 }
                 let mut importados = Vec::new();
+                let mut importados_objs: Vec<Arquivo> = Vec::new();
                 {
                     let mut store = self.store.lock().unwrap();
                     // Trava: verifica TODOS os alvos antes de importar qualquer um.
@@ -1480,13 +1740,17 @@ impl Backend {
                                 x.origem = "local".into();
                                 a = x.clone();
                             }
-                            importados.push(a.caminho);
+                            importados.push(a.caminho.clone());
+                            importados_objs.push(a);
                         }
                     }
                     store.salvar(&self.config.pasta_dados);
                 }
                 self.ultimo_import_lote.clear();
                 self.log("ok", "app", format!("{} arquivo(s) importado(s) para {destino}.", importados.len()));
+                for a in &importados_objs {
+                    self.iniciar_envio_arquivo(a);
+                }
                 Ok(json!(importados))
             }
             "importarBytes" => {
@@ -1541,6 +1805,7 @@ impl Backend {
                 let _ = std::fs::remove_file(&tmp);
                 let arq = arq?;
                 self.log("ok", "app", format!("Importado (solto): {} ({}).", arq.caminho, crate::domain::tamanho_humano(arq.tamanho)));
+                self.iniciar_envio_arquivo(&arq);
                 Ok(json!(arquivo_json(&arq)))
             }
             "arquivoAbrir" => {
@@ -1559,14 +1824,24 @@ impl Backend {
                 let nome = caminho.rsplit('/').next().unwrap_or("arquivo").to_string();
                 let destino = rfd::FileDialog::new().set_file_name(&nome).save_file();
                 if let Some(destino) = destino {
-                    let blob = {
+                    let arq = {
                         let store = self.store.lock().unwrap();
-                        store.por_caminho(caminho).map(|a| store.caminho_blob(&self.config.pasta_dados, a))
+                        store.por_caminho(caminho).cloned()
                     };
-                    if let Some(b) = blob {
-                        std::fs::copy(&b, &destino).map_err(|e| e.to_string())?;
-                        self.log("ok", "app", format!("Exportado: {caminho} → {}", destino.display()));
-                        return Ok(json!(destino.display().to_string()));
+                    if let Some(arq) = arq {
+                        let destino_txt = destino.display().to_string();
+                        // Com mensagem no Telegram, o download real em chunks
+                        // (com retomada via .part) assume; senão copia o cache.
+                        if self.conectado() && arq.msg_id > 0 {
+                            self.iniciar_download_arquivo(&arq, &destino_txt)?;
+                            return Ok(json!(destino_txt));
+                        }
+                        let blob = IndexStore::pasta_storage(&self.config.pasta_dados).join(&arq.blob);
+                        if blob.is_file() {
+                            std::fs::copy(&blob, &destino).map_err(|e| e.to_string())?;
+                            self.log("ok", "app", format!("Exportado: {caminho} → {}", destino.display()));
+                            return Ok(json!(destino_txt));
+                        }
                     }
                 }
                 Ok(json!(false))
@@ -1670,33 +1945,40 @@ impl Backend {
         Ok(json!({ "id": conta.id, "nome": conta.nome, "telefone": conta.telefone }))
     }
 
-    /// Escolhe o adapter da conta ativa: Grammers real quando api_id/api_hash
+    /// Cria/atualiza o adapter da conta especificada: Grammers real quando api_id/api_hash
     /// existem; senão, o mock de demonstração.
-    fn atualizar_servico_telegram(&mut self) {
-        let alvo = self.conta_ativa().map(|c| (c.id.clone(), c.api_id.clone(), c.api_hash.clone()));
-        self.telegram = match alvo {
-            Some((id, api_id, api_hash))
-                if !api_id.trim().is_empty() && !api_hash.trim().is_empty() =>
-            {
-                match api_id.trim().parse::<i32>() {
+    fn atualizar_servico_conta(&mut self, conta_id: &str) {
+        if let Some(conta) = self.config.contas.iter().find(|c| c.id == conta_id) {
+            let service: Box<dyn TelegramService> = if !conta.api_id.trim().is_empty() && !conta.api_hash.trim().is_empty() {
+                match conta.api_id.trim().parse::<i32>() {
                     Ok(id_num) => {
                         let dir = Path::new(&self.config.pasta_dados).join("sessions");
                         let _ = std::fs::create_dir_all(&dir);
-                        let sanit: String = id
+                        let sanit: String = conta.id
                             .chars()
                             .map(|ch| if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' { ch } else { '_' })
                             .collect();
                         Box::new(TelegramGrammers::novo(
                             id_num,
-                            api_hash,
+                            conta.api_hash.clone(),
                             dir.join(format!("{sanit}.session")),
-                        )) as Box<dyn TelegramService>
+                        ))
                     }
                     Err(_) => Box::new(TelegramMock::default()),
                 }
-            }
-            _ => Box::new(TelegramMock::default()),
-        };
+            } else {
+                Box::new(TelegramMock::default())
+            };
+            self.telegram.insert(conta_id.to_string(), service);
+        }
+    }
+
+    /// Garante que a conta ativa tenha um serviço (cria mock se não existir).
+    fn garantir_servico_ativo(&mut self) {
+        let conta_ativa_id = self.config.conta_ativa.clone();
+        if !self.telegram.contains_key(&conta_ativa_id) {
+            self.atualizar_servico_conta(&conta_ativa_id);
+        }
     }
 
     fn conta_selecionar(&mut self, id: &str) -> Result<Value, String> {
@@ -1710,16 +1992,19 @@ impl Backend {
         if self.config.conta_ativa == id {
             return Ok(json!(true));
         }
+        // Sai da conta atual (salva sessão, desconecta)
         self.desmontar_interno();
-        self.telegram.sair();
+        self.telegram_ativo().sair();
         self.qr_data_url = None;
         self.qr_iniciado_ms = 0;
+        // Troca para a nova conta
         self.config.conta_ativa = id.to_string();
         self.config.telefone = conta.telefone.clone();
         self.config.sessao_salva = conta.sessao_salva;
-        self.atualizar_servico_telegram();
+        // Garante que a nova conta tenha serviço
+        self.garantir_servico_ativo();
         if conta.sessao_salva {
-            self.telegram.restaurar_sessao(&conta.telefone);
+            self.telegram_ativo().restaurar_sessao(&conta.telefone);
             if self.conectado() {
                 self.log("ok", "telegram", format!("Conta ativa: {} — sessão restaurada.", conta.nome));
                 self.ao_entrar();
@@ -1735,14 +2020,19 @@ impl Backend {
 
     fn conta_remover(&mut self, id: &str) -> Result<Value, String> {
         let era_ativa = self.config.conta_ativa == id;
-        self.config.contas.retain(|c| c.id != id);
+        // Se era a ativa, sai da sessão antes de remover
         if era_ativa {
             self.desmontar_interno();
-            self.telegram.sair();
+            self.telegram_ativo().sair();
+        }
+        self.config.contas.retain(|c| c.id != id);
+        // Remove o serviço dessa conta
+        self.telegram.remove(id);
+        if era_ativa {
             self.config.sessao_salva = false;
             self.config.telefone.clear();
             self.config.conta_ativa = self.config.contas.first().map(|c| c.id.clone()).unwrap_or_default();
-            self.atualizar_servico_telegram();
+            self.garantir_servico_ativo();
         }
         self.config.salvar();
         self.log("aviso", "telegram", "Conta removida do EliDisk. A sessão no Telegram não foi afetada.");
@@ -1780,7 +2070,7 @@ impl Backend {
             self.config.salvar();
             self.log("ok", "telegram", "Credenciais MTProto salvas (api_id/api_hash).");
             if self.config.conta_ativa == id {
-                self.atualizar_servico_telegram();
+                self.atualizar_servico_conta(id);
                 self.log("info", "telegram", "Adapter MTProto real ativo para esta conta — faça login para conectar.");
             }
             Ok(json!(true))
@@ -2101,8 +2391,9 @@ impl Backend {
 
     fn conversas_json(&self) -> Value {
         let lista: Vec<Value> = self
-            .telegram
-            .conversas()
+            .telegram_ativo_ref()
+            .map(|t| t.conversas())
+            .unwrap_or_default()
             .into_iter()
             .map(|c| {
                 let on = self
@@ -2239,6 +2530,7 @@ fn arquivo_json(a: &crate::domain::models::Arquivo) -> Value {
         "lixeira": a.lixeira,
         "origem": a.origem,
         "conversa": a.conversa,
+        "msgId": a.msg_id,
         "criado": a.criado_ms,
         "atualizado": a.atualizado_ms,
         "pasta": caminho_pai(&a.caminho),

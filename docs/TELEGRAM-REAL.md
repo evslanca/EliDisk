@@ -5,8 +5,10 @@
 > e o QR Code (`auth.exportLoginToken`/`importLoginToken`) já passam pelo
 > MTProto real quando a conta ativa tem `api_id`/`api_hash` configurados.
 > Sem credenciais, o app usa o mock de demonstração (`TelegramMock`) — a UI
-> não muda. Download/upload de mídia pelo MTProto e diálogos reais são os
-> próximos itens da fila (upload/download em chunks e sincronização).
+> não muda. Envio e download de mídia pelo MTProto já funcionam em partes de
+> 512 KB, com progresso, cancelamento, retomada e respeito a FloodWait
+> (`src/services/transferencia.rs`). Pastas = canais e sincronização de
+> diálogos seguem na fila.
 
 ## Como ativar (usuário)
 
@@ -29,17 +31,25 @@
 | `confirmar_qr` (polling do tick) | RPC cru `auth.importLoginToken` a cada ~2,5s |
 | `restaurar_sessao` | `client.is_authorized()` sobre a sessão persistida |
 | `sair` | `client.sign_out()` + `disconnect()` e remoção do arquivo de sessão |
+| envio em chunks | `upload.saveBigFilePart`/`saveFilePart` (512 KB) + `InputFile`/`InputFileBig` → `messages.sendMedia`, com diário de partes para retomar |
+| download em chunks | `client.iter_download`/`getFile` (512 KB) com `.part` no destino e `skip_chunks` para retomar |
 
-- **Runtime**: tokio single-thread dedicado do adapter; a UI continua síncrona
-  chamando via `block_on` (a trait `TelegramService` não mudou de contrato,
-  só ganhou `real()` para logs/UX).
+- **Runtime**: tokio multi-thread (2 workers) dedicado do adapter; login continua
+  síncrono via `block_on`, mas cada transferência roda em thread própria e não
+  trava o laço de eventos da UI.
 - **Sessão persistente própria** (`sessions/<conta>.session`, JSON): home DC +
   chaves de autenticação por DC, implementada sobre a trait `Session` do
   grammers-session **sem** o storage sqlite/libsql (evita compilar C de terceiros).
   As chaves MTProto são credenciais — o arquivo fica só na pasta de dados local.
+- **Multi-conta real** (item 4): cada conta com credenciais tem seu próprio
+  `TelegramGrammers` instanciado em `sessions/<conta_id>.session`. O backend
+  mantém um `HashMap<conta_id, Box<dyn TelegramService>>` — a conta ativa é
+  `config.conta_ativa`. Trocar de conta (`conta_selecionar`) desconecta a
+  anterior, preserva sua sessão, e restaura a nova sem reiniciar o app.
+  Contas sem credenciais usam `TelegramMock` compartilhado.
 - **Seleção do adapter**: conta ativa com `api_id` válido + `api_hash` →
   `TelegramGrammers`; caso contrário, `TelegramMock`. Trocar de conta ou salvar
-  credenciais na conta ativa troca o adapter na hora (`atualizar_servico_telegram`).
+  credenciais na conta ativa troca o adapter na hora (`atualizar_servico_conta`).
 - **Erros RPC** traduzidos para PT-BR (código inválido/expirado, FloodWait com
   segundos, banido, api_id/hash inválidos etc.) na tela e no registro.
 
@@ -59,5 +69,11 @@ tokio = { version = "1", features = ["full"] }
 - [ ] Conta com 2FA: código → senha (dica da senha preservada p/ retry)
 - [ ] Reiniciar o app e reconectar sozinho (sessão persistida)
 - [ ] Sair limpa a sessão local e encerra o cliente
-- [ ] (Próximo item) Enviar/baixar arquivo grande pelo WebDAV (chunks, retomada)
+- [ ] Enviar arquivo grande (upload em chunks com diário de retomada)
+- [ ] Baixar arquivo grande (download em chunks com `.part` e retomada)
+- [ ] Cancelar no meio e retomar de onde parou
+- [ ] Adicionar 2ª conta com credenciais diferentes
+- [ ] Trocar conta ativa na UI (Ferramentas → Contas) sem reiniciar
+- [ ] Verificar que a sessão da conta anterior persiste ao voltar
+- [ ] Enviar/baixar arquivos em cada conta independentemente
 - [ ] (Próximo item) Pastas = canais privados reais e sync de conversas

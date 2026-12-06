@@ -28,6 +28,10 @@ pub struct Arquivo {
     /// Conversa/canal de origem (para clonagem e sincronização).
     #[serde(default)]
     pub conversa: String,
+    /// ID da mensagem no Telegram (0 = ainda não enviado/desconhecido).
+    /// Usado pelo download real em chunks (item 2).
+    #[serde(default)]
+    pub msg_id: i32,
 }
 
 fn origem_padrao() -> String {
@@ -53,6 +57,7 @@ impl Arquivo {
             hash_simples,
             origem: "telegram".to_string(),
             conversa: String::new(),
+            msg_id: 0,
         }
     }
 }

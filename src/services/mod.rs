@@ -8,5 +8,6 @@ pub mod registro;
 pub mod sync;
 pub mod telegram;
 pub mod telegram_grammers;
+pub mod transferencia;
 pub mod webdav;
 pub mod winfsp;

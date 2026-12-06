@@ -10,32 +10,57 @@
 <aside class="lateral">
   <div class="marca">
     <img src="icon.png" alt="">
-    <div><b>EliDisk</b><small>Telegram como HD</small></div>
+    <div class="marcaTexto"><b>EliDisk</b><small>Telegram como HD</small></div>
   </div>
+
   <div class="sinoBox">
     <button id="btSino" class="sino" aria-label="Abrir notificações" title="Notificações e avisos importantes">
-      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M13.7 20a2 2 0 0 1-3.4 0"/></svg>
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M13.7 20a2 2 0 0 1-3.4 0"/></svg>
       <span id="sinoBadge" class="sinoBadge oculto">0</span>
     </button>
     <span class="sinoRotulo">Notificações</span>
   </div>
+
   <button id="btPaleta" class="paletaBtn" aria-label="Buscar ação (Ctrl+K)">
     <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
     <span>Buscar ação</span><kbd>Ctrl+K</kbd>
   </button>
+
   <nav>
     <div class="navRotulo">Principal</div>
-    <button class="nav ativo" data-tela="unidade">Unidade</button>
-    <button class="nav" data-tela="arquivos">Arquivos</button>
-    <button class="nav" data-tela="sync">Sincronizar</button>
+    <button class="nav ativo" data-tela="unidade">
+      <svg class="navIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6.5" width="19" height="11" rx="2.5"/><path d="M6 12h.01M9.5 12h.01"/><path d="M15 12h4.5"/></svg>
+      <span class="navTxt">Unidade</span>
+    </button>
+    <button class="nav" data-tela="arquivos">
+      <svg class="navIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2.2h7.5A2.5 2.5 0 0 1 21 9.7v7.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5Z"/></svg>
+      <span class="navTxt">Arquivos</span>
+    </button>
+    <button class="nav" data-tela="sync">
+      <svg class="navIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-13.7-5.7L4 7.5"/><path d="M4 4v3.5h3.5"/><path d="M4 13a8 8 0 0 0 13.7 5.7L20 16.5"/><path d="M20 20v-3.5h-3.5"/></svg>
+      <span class="navTxt">Sincronizar</span>
+    </button>
     <div class="navRotulo">Sistema</div>
-    <button class="nav" data-tela="ferramentas">Ferramentas</button>
-    <button class="nav" data-tela="opcoes">Opções</button>
-    <button class="nav" data-tela="registro">Registro</button>
-    <button class="nav" data-tela="sobre">Sobre</button>
+    <button class="nav" data-tela="ferramentas">
+      <svg class="navIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 6.5a4.5 4.5 0 0 0-5.7 5.7L3 18l3 3 5.8-5.8a4.5 4.5 0 0 0 5.7-5.7l-2.4 2.4-3-3Z"/></svg>
+      <span class="navTxt">Ferramentas</span>
+    </button>
+    <button class="nav" data-tela="opcoes">
+      <svg class="navIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3"/><path d="M1.5 14h5M9.5 8h5M17.5 16h5"/></svg>
+      <span class="navTxt">Opções</span>
+    </button>
+    <button class="nav" data-tela="registro">
+      <svg class="navIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13"/><path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg>
+      <span class="navTxt">Registro</span>
+    </button>
+    <button class="nav" data-tela="sobre">
+      <svg class="navIco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+      <span class="navTxt">Sobre</span>
+    </button>
   </nav>
+
   <div class="usuario" id="usuario"></div>
-  <footer>
+  <footer class="lateralRodape">
     <b>EliDisk</b> <span id="versaoSidebar" class="versaoTag"></span><br>Telegram como HD<br>
     <a href="#" id="lnkSobre">Sobre</a> · <a href="#" id="lnkTg">Telegram</a>
   </footer>
@@ -45,29 +70,37 @@
   <div id="alertasTopo" class="alertasTopo"></div>
 
   <!-- Login: QR Code ou telefone -->
-  <section id="telaLogin" class="tela oculto">
-    <h1>Entrar no <span class="neon">Telegram</span></h1>
-    <p class="sub">Depois do login é tudo automático: o canal privado <b>EliDisk</b> é criado na sua conta e a unidade é montada.</p>
+  <section id="telaLogin" class="tela telaLogin oculto">
+    <header class="telaCabeca">
+      <h1>Entrar no <span class="neon">Telegram</span></h1>
+      <p class="sub">Depois do login é tudo automático: o canal privado <b>EliDisk</b> é criado na sua conta e a unidade é montada.</p>
+    </header>
     <p class="erro-inline oculto" id="semChave">Esta cópia do EliDisk está incompleta (sem a chave do app). Baixe de novo pelo canal oficial.</p>
     <div class="cartao oculto" id="passoReconectando">
       <div class="tituloAjuda"><h2>Entrando na sua conta...</h2><button class="ajudaBtn" data-ajuda="reconexao" aria-label="Ajuda: entrando de novo">?</button></div>
       <p class="dica" id="dicaReconectando">Usando o login salvo. Não precisa escanear de novo.</p>
       <div class="barra"><i class="anda"></i></div>
-      <div class="acoes"><button class="sec" id="btOutraConta">Entrar com outra conta</button></div>
+      <div class="acoes"><button class="btn sec" id="btOutraConta">Entrar com outra conta</button></div>
     </div>
-    <div class="abas" id="abas">
-      <button class="aba ativo" data-aba="tel">Telefone (sem câmera)</button>
-      <button class="aba" data-aba="qr">QR Code</button>
+    <div class="abas" id="abas" role="tablist" aria-label="Forma de login">
+      <button class="aba ativo" data-aba="tel" role="tab" aria-selected="true">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 2 .7 2.9a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.2-1.2a2 2 0 0 1 2.1-.5c.9.3 1.9.6 2.9.7a2 2 0 0 1 1.7 2Z"/></svg>
+        Telefone
+      </button>
+      <button class="aba" data-aba="qr" role="tab" aria-selected="false">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14h1M14 20h1M18 18h3v3h-3"/></svg>
+        QR Code
+      </button>
     </div>
     <div class="cartao qrcartao oculto" id="passoQr">
       <div class="qrbox"><img id="qrImg" class="semQr" alt="QR Code de login" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"><div id="qrCarregando" class="qrcarr">Gerando QR Code…</div></div>
-      <div>
+      <div class="qrLado">
         <ol class="passos">
           <li>Abra o <b>Telegram</b> num celular já conectado.</li>
           <li>Vá em <b>Configurações → Dispositivos → Conectar dispositivo</b>.</li>
           <li>Aponte a câmera para este QR Code.</li>
         </ol>
-        <div class="acoes"><button class="sec" id="btQrAmpliar">Ampliar QR Code</button><button class="ajudaBtn" data-ajuda="qr-sem-celular" aria-label="Ajuda: QR Code neste PC">?</button></div>
+        <div class="acoes"><button class="btn sec" id="btQrAmpliar">Ampliar QR Code</button><button class="ajudaBtn" data-ajuda="qr-sem-celular" aria-label="Ajuda: QR Code neste PC">?</button></div>
       </div>
     </div>
     <div class="cartao" id="passoTel">
@@ -75,20 +108,20 @@
       <div class="info-inline">Sem câmera por perto? O código pode chegar no <b>Telegram Desktop deste PC</b> — copie e cole na próxima tela.</div>
       <label>Seu número do Telegram (com DDD)<input id="tel" placeholder="+55 00 00000-0000" inputmode="tel" autocomplete="off"></label>
       <p class="dica" id="telPrevia"></p>
-      <div class="acoes"><button class="prim" id="btCodigo">Enviar código</button></div>
+      <div class="acoes"><button class="btn prim" id="btCodigo">Enviar código</button></div>
       <p class="dica">Modo demonstração: qualquer número serve e o código aceito é <b>12345</b> (<b>00000</b> simula a senha de duas etapas).</p>
     </div>
     <div class="cartao oculto" id="passoCod">
       <div class="tituloAjuda"><h2>Código</h2><button class="ajudaBtn" data-ajuda="codigo-colar" aria-label="Ajuda: colar o código">?</button></div>
       <p class="dica" id="dicaCod">Digite o código que chegou no Telegram (Desktop deste PC, celular ou outro aparelho).</p>
       <label>Código<input id="cod" inputmode="numeric" maxlength="8" placeholder="12345"></label>
-      <div class="acoes"><button class="prim" id="btEntrar">Entrar</button><button class="sec" id="btColarCod">Colar código copiado</button><button class="sec" id="btVoltarTel">Voltar</button></div>
+      <div class="acoes"><button class="btn prim" id="btEntrar">Entrar</button><button class="btn sec" id="btColarCod">Colar código copiado</button><button class="btn ghost" id="btVoltarTel">Voltar</button></div>
     </div>
     <div class="cartao oculto" id="passoSenha">
       <div class="tituloAjuda"><h2>Verificação em duas etapas</h2><button class="ajudaBtn" data-ajuda="duas-etapas" aria-label="Ajuda: verificação em duas etapas">?</button></div>
       <p class="dica">Sua conta tem senha de duas etapas. Digite-a para concluir.</p>
       <label>Senha da nuvem do Telegram<input id="senha" type="password" autocomplete="off"></label>
-      <div class="acoes"><button class="prim" id="btSenha">Confirmar</button></div>
+      <div class="acoes"><button class="btn prim" id="btSenha">Confirmar</button></div>
     </div>
   </section>
 
@@ -104,9 +137,18 @@
       </div>
       <div class="disco-acoes">
         <label class="letra"><span class="rotuloTxt">Letra <button class="ajudaBtn" data-ajuda="unidade-letra" aria-label="Ajuda: letra da unidade">?</button></span><select id="letra"></select></label>
-        <button class="prim" id="btMontar">Montar unidade</button>
-        <button class="sec oculto" id="btAbrir">Abrir no Explorador</button>
-        <button class="sec oculto" id="btDesmontar">Desmontar</button>
+        <button class="btn prim" id="btMontar">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v9"/><path d="M6.6 6.6a8 8 0 1 0 10.8 0"/></svg>
+          Montar unidade
+        </button>
+        <button class="btn sec oculto" id="btAbrir">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3h7v7"/><path d="M10 14 21 3"/><path d="M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5"/></svg>
+          Abrir no Explorador
+        </button>
+        <button class="btn ghost oculto" id="btDesmontar">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v9"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/></svg>
+          Desmontar
+        </button>
       </div>
     </div>
 
@@ -117,45 +159,71 @@
       <div class="numero"><b id="nModo">—</b><span>modo</span></div>
     </div>
 
-    <div class="cartao">
-      <div class="tituloAjuda"><h2>Transferências</h2><button class="ajudaBtn" data-ajuda="transferencias" aria-label="Ajuda: Transferências">?</button></div>
-      <div id="atividade" class="atividade"><p class="vazio">Nenhuma transferência agora.</p></div>
+    <div class="transfCard">
+      <div class="transfCardHeader">
+        <span class="transfCardTitle">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v13"/><path d="m4 12 4 4 4-4"/><path d="M16 21V8"/><path d="m12 9 4-4 4 4"/></svg>
+          Transferências
+        </span>
+        <div class="transfCardActions">
+          <button id="btCancelarTudo" class="btn danger sm" title="Cancelar todas as transferências em andamento">Cancelar tudo</button>
+          <button class="ajudaBtn" data-ajuda="transferencias" aria-label="Ajuda: Transferências">?</button>
+        </div>
+      </div>
+      <div id="atividade" class="transfCardBody"></div>
     </div>
     <div class="aviso oculto" id="avisoWinfsp">
       <span>Falta o componente <b>WinFsp</b>: sem ele a unidade só aceita arquivos de até 50 MB. Ele já vem junto com o EliDisk, é só instalar (o Windows vai pedir permissão).</span>
       <button class="ajudaBtn" data-ajuda="winfsp" aria-label="Ajuda: por que instalar o WinFsp">?</button>
-      <button class="prim" id="btWinfsp">Instalar WinFsp</button>
+      <button class="btn prim" id="btWinfsp">Instalar WinFsp</button>
     </div>
   </section>
 
   <!-- Arquivos -->
   <section id="telaArquivos" class="tela oculto">
-    <div class="tituloAjuda"><h1>Arquivos</h1><button class="ajudaBtn" data-ajuda="arquivos" aria-label="Ajuda: Arquivos">?</button></div>
-    <p class="sub">Explore o índice do EliDisk, organize pastas, use categorias e encontre qualquer coisa com a busca inteligente.</p>
+    <header class="telaCabeca">
+      <div class="tituloAjuda"><h1>Arquivos</h1><button class="ajudaBtn" data-ajuda="arquivos" aria-label="Ajuda: Arquivos">?</button></div>
+      <p class="sub">Explore o índice do EliDisk, organize pastas, use categorias e encontre qualquer coisa com a busca inteligente.</p>
+    </header>
     <div class="cartao">
       <div class="trilha" id="arqTrilha"></div>
       <div class="linha">
         <input id="arqBusca" placeholder="Busca inteligente: nome, tag, conversa, tipo..." spellcheck="false">
-        <button class="sec" id="btArqBuscar">Buscar</button>
-        <button class="sec" id="btArqLimpar">Limpar</button>
+        <button class="btn sec" id="btArqBuscar">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+          Buscar
+        </button>
+        <button class="btn ghost" id="btArqLimpar">Limpar</button>
       </div>
       <div class="chips" id="arqCategorias"></div>
       <div class="acoes">
-        <button class="prim" id="btNovaPasta">Nova pasta</button>
-        <button class="sec" id="btImportar">Adicionar arquivos</button>
-        <button class="sec" id="btColar">Colar <span id="colarN"></span></button>
-        <button class="sec" id="btFavoritos">Favoritos</button>
-        <button class="sec" id="btLixeira">Lixeira</button>
-        <button class="sec" id="btVisao" title="Alternar entre lista e grade">Ver: Lista</button>
-        <button class="perigo oculto" id="btEsvaziar">Esvaziar lixeira</button>
+        <button class="btn prim" id="btNovaPasta">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2.2h7.5A2.5 2.5 0 0 1 21 9.7v7.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5Z"/><path d="M12 11v5M9.5 13.5h5"/></svg>
+          Nova pasta
+        </button>
+        <button class="btn sec" id="btImportar">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M20 16v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3"/></svg>
+          Adicionar arquivos
+        </button>
+        <button class="btn sec" id="btColar">Colar <span id="colarN"></span></button>
+        <button class="btn sec" id="btFavoritos">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-2.9-5.6 2.9 1.1-6.2L3 9.6l6.2-.9Z"/></svg>
+          Favoritos
+        </button>
+        <button class="btn sec" id="btLixeira">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg>
+          Lixeira
+        </button>
+        <button class="btn ghost" id="btVisao" title="Alternar entre lista e grade">Ver: Lista</button>
+        <button class="btn danger oculto" id="btEsvaziar">Esvaziar lixeira</button>
       </div>
       <div id="bulkBar" class="bulkBar oculto">
         <span id="bulkTexto"></span>
-        <button class="sec" id="btBulkMover">Mover…</button>
-        <button class="sec" id="btBulkCopiar">Copiar</button>
-        <button class="prim" id="btBulkFavoritar">Favoritar</button>
-        <button class="perigo" id="btBulkExcluir">Excluir</button>
-        <button class="sec" id="btBulkLimpar">Limpar seleção</button>
+        <button class="btn sec sm" id="btBulkMover">Mover…</button>
+        <button class="btn sec sm" id="btBulkCopiar">Copiar</button>
+        <button class="btn prim sm" id="btBulkFavoritar">Favoritar</button>
+        <button class="btn danger sm" id="btBulkExcluir">Excluir</button>
+        <button class="btn ghost sm" id="btBulkLimpar">Limpar seleção</button>
       </div>
       <div class="tabela" id="arqTabela"><p class="vazio">Carregando arquivos...</p></div>
       <p class="dica" id="arqResumo"></p>
@@ -163,15 +231,20 @@
   </section>
 
   <section id="telaSync" class="tela oculto">
-    <div class="tituloAjuda"><h1>Sincronizar</h1><button class="ajudaBtn" data-ajuda="sync-geral" aria-label="Ajuda: Sincronizar">?</button></div>
-    <p class="sub">Traz para a unidade os arquivos que você já tem no Telegram, organizados em pastas. Nada é reenviado nem ocupa espaço extra.</p>
+    <header class="telaCabeca">
+      <div class="tituloAjuda"><h1>Sincronizar</h1><button class="ajudaBtn" data-ajuda="sync-geral" aria-label="Ajuda: Sincronizar">?</button></div>
+      <p class="sub">Traz para a unidade os arquivos que você já tem no Telegram, organizados em pastas. Nada é reenviado nem ocupa espaço extra.</p>
+    </header>
     <div class="cartao">
       <div class="tituloAjuda"><h2>Como fica na unidade</h2><button class="ajudaBtn" data-ajuda="sync-pastas" aria-label="Ajuda: Como fica na unidade">?</button></div>
       <p class="dica caminho">EliDisk\Telegram\<b>Nome da conversa</b>\Fotos · Vídeos · Músicas · Documentos · Programas · Compactados · Outros</p>
       <div class="sync-status" id="syncStatus">Ainda não sincronizado.</div>
       <div class="barra oculto" id="syncBarra"><i class="anda"></i></div>
       <div class="acoes">
-        <button class="prim" id="btSincronizar">Sincronizar agora</button>
+        <button class="btn prim" id="btSincronizar">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-13.7-5.7L4 7.5"/><path d="M4 4v3.5h3.5"/><path d="M4 13a8 8 0 0 0 13.7 5.7L20 16.5"/><path d="M20 20v-3.5h-3.5"/></svg>
+          Sincronizar agora
+        </button>
         <label class="chave"><input type="checkbox" id="optSyncAuto"> Sincronizar sozinho (a cada 15 minutos)</label>
       </div>
     </div>
@@ -183,28 +256,30 @@
       <div class="tituloAjuda"><h2>Conversas para sincronizar</h2><button class="ajudaBtn" data-ajuda="sync-conversas" aria-label="Ajuda: Conversas para sincronizar">?</button></div>
       <div class="linha">
         <input id="filtroConv" placeholder="Procurar conversa..." spellcheck="false">
-        <button class="sec" id="btMarcarMeus">Só os meus</button>
-        <button class="sec" id="btDesmarcar">Desmarcar todos</button>
+        <button class="btn sec" id="btMarcarMeus">Só os meus</button>
+        <button class="btn ghost" id="btDesmarcar">Desmarcar todos</button>
       </div>
       <div class="convs" id="listaConv"><p class="vazio">Abra esta aba conectado para carregar suas conversas.</p></div>
-      <div class="acoes"><button class="sec" id="btSalvarConv">Salvar escolha</button></div>
+      <div class="acoes"><button class="btn sec" id="btSalvarConv">Salvar escolha</button></div>
     </div>
     <div class="cartao">
       <div class="tituloAjuda"><h2>Outros computadores</h2><button class="ajudaBtn" data-ajuda="sync-outros" aria-label="Ajuda: Outros computadores">?</button></div>
-      <div class="acoes"><button class="sec" id="btBuscar">Buscar mudanças agora</button></div>
+      <div class="acoes"><button class="btn sec" id="btBuscar">Buscar mudanças agora</button></div>
     </div>
   </section>
 
   <!-- Ferramentas -->
   <section id="telaFerramentas" class="tela oculto">
-    <div class="tituloAjuda"><h1>Ferramentas</h1><button class="ajudaBtn" data-ajuda="ferramentas-geral" aria-label="Ajuda: Ferramentas">?</button></div>
-    <p class="sub">Contas, clonagem, bots, Google Drive e MCP em um só lugar.</p>
-    <div class="abas" id="abasF">
-      <button class="aba ativo" data-ferr="contas">Contas</button>
-      <button class="aba" data-ferr="clone">Clonagem</button>
-      <button class="aba" data-ferr="bots">Bots</button>
-      <button class="aba" data-ferr="drive">Google Drive</button>
-      <button class="aba" data-ferr="mcp">MCP</button>
+    <header class="telaCabeca">
+      <div class="tituloAjuda"><h1>Ferramentas</h1><button class="ajudaBtn" data-ajuda="ferramentas-geral" aria-label="Ajuda: Ferramentas">?</button></div>
+      <p class="sub">Contas, clonagem, bots, Google Drive e MCP em um só lugar.</p>
+    </header>
+    <div class="abas" id="abasF" role="tablist" aria-label="Ferramentas">
+      <button class="aba ativo" data-ferr="contas" role="tab">Contas</button>
+      <button class="aba" data-ferr="clone" role="tab">Clonagem</button>
+      <button class="aba" data-ferr="bots" role="tab">Bots</button>
+      <button class="aba" data-ferr="drive" role="tab">Google Drive</button>
+      <button class="aba" data-ferr="mcp" role="tab">MCP</button>
     </div>
 
     <div id="ferrContas" class="painelF">
@@ -220,7 +295,7 @@
           <label>api_id (opcional)<input id="contaApiId" placeholder="123456"></label>
           <label><span class="rotuloTxt">api_hash (opcional) <button class="ajudaBtn" data-ajuda="conta-api" aria-label="Ajuda: api_id e api_hash">?</button></span><input id="contaApiHash" placeholder="cole aqui" autocomplete="off"></label>
         </div>
-        <div class="acoes"><button class="prim" id="btContaAdd">Adicionar conta</button></div>
+        <div class="acoes"><button class="btn prim" id="btContaAdd">Adicionar conta</button></div>
       </div>
     </div>
 
@@ -240,8 +315,8 @@
         <label class="chave"><input type="checkbox" id="cloneMensagens" checked> Copiar mensagens</label>
         <label class="chave"><input type="checkbox" id="cloneMidias" checked> Copiar mídias (fotos, vídeos, documentos)</label>
         <div class="acoes">
-          <button class="prim" id="btClonar">Iniciar clonagem</button>
-          <button class="sec" id="btCloneCancelar">Cancelar</button>
+          <button class="btn prim" id="btClonar">Iniciar clonagem</button>
+          <button class="btn ghost" id="btCloneCancelar">Cancelar</button>
         </div>
         <div class="sync-status" id="cloneStatus">Nenhuma clonagem em andamento.</div>
         <div class="barra"><i id="cloneBarra" style="width:0%"></i></div>
@@ -254,13 +329,13 @@
         <div class="tituloAjuda"><h2>Bots do Telegram</h2><button class="ajudaBtn" data-ajuda="bots" aria-label="Ajuda: Bots do Telegram">?</button></div>
         <div class="linha">
           <input id="botFiltro" placeholder="Filtrar bot por nome ou @usuário..." spellcheck="false">
-          <button class="sec" id="btBotNovo">Novo bot</button>
+          <button class="btn sec" id="btBotNovo">Novo bot</button>
         </div>
         <p class="dica" id="botsResumo"></p>
         <div class="convs" id="listaBots"><p class="vazio">Carregando bots...</p></div>
       </div>
       <div class="cartao">
-        <h2 id="botFormTitulo">Novo bot</h2>
+        <div class="tituloAjuda"><h2 id="botFormTitulo">Novo bot</h2></div>
         <div class="formGrade">
           <label>Nome<input id="botNome" placeholder="Ex.: Bot de backup"></label>
           <label><span class="rotuloTxt">Token do BotFather <button class="ajudaBtn" data-ajuda="bots-token" aria-label="Ajuda: token do bot">?</button></span><input id="botToken" placeholder="123456:ABC..." autocomplete="off"></label>
@@ -269,8 +344,8 @@
         </div>
         <label class="chave"><input type="checkbox" id="botAtivo" checked> Bot ativo</label>
         <div class="acoes">
-          <button class="prim" id="btBotSalvar">Salvar bot</button>
-          <button class="sec" id="btBotCancelar">Cancelar edição</button>
+          <button class="btn prim" id="btBotSalvar">Salvar bot</button>
+          <button class="btn ghost" id="btBotCancelar">Cancelar edição</button>
         </div>
       </div>
     </div>
@@ -281,20 +356,19 @@
         <div class="sync-status" id="driveStatus">Verificando rclone...</div>
         <div class="linha">
           <label class="letra">Remote<select id="driveRemote"></select></label>
-          <button class="sec" id="btDriveConfig">Abrir rclone config</button>
-          <button class="sec" id="btDriveAtualizar">Atualizar</button>
+          <button class="btn sec" id="btDriveConfig">Abrir rclone config</button>
+          <button class="btn ghost" id="btDriveAtualizar">Atualizar</button>
         </div>
         <div class="linha">
           <input id="drivePasta" placeholder="Pasta no Drive (vazio = raiz)" spellcheck="false">
-          <button class="sec" id="btDriveListar">Listar</button>
-          <button class="sec" id="btDriveAcima">Subir</button>
+          <button class="btn sec" id="btDriveListar">Listar</button>
+          <button class="btn ghost" id="btDriveAcima">Subir</button>
         </div>
         <div class="tabela" id="driveTabela"><p class="vazio">Configure o remote e clique em Listar.</p></div>
         <div class="linha">
           <input id="driveDestino" placeholder="Destino no EliDisk (ex.: /Google Drive)" value="/Google Drive">
-          <button class="prim" id="btDriveCopiar">Copiar pasta atual para o Telegram</button>
+          <button class="btn prim" id="btDriveCopiar">Copiar pasta atual para o Telegram</button>
         </div>
-
       </div>
     </div>
 
@@ -303,9 +377,9 @@
         <div class="tituloAjuda"><h2>MCP — controle por agentes de IA</h2><button class="ajudaBtn" data-ajuda="mcp" aria-label="Ajuda: MCP">?</button></div>
         <div class="sync-status" id="mcpStatus">Carregando...</div>
         <div class="acoes">
-          <button class="sec" id="btMcpCopiar">Copiar configuração JSON</button>
-          <button class="sec" id="btMcpDocs">Abrir documentação MCP</button>
-          <button class="sec" id="btMcpAbrirConfig">Abrir pasta de dados</button>
+          <button class="btn sec" id="btMcpCopiar">Copiar configuração JSON</button>
+          <button class="btn sec" id="btMcpDocs">Abrir documentação MCP</button>
+          <button class="btn ghost" id="btMcpAbrirConfig">Abrir pasta de dados</button>
         </div>
         <pre id="mcpConfig" class="log mini"></pre>
       </div>
@@ -317,7 +391,9 @@
   </section>
 
   <section id="telaOpcoes" class="tela oculto">
-    <div class="tituloAjuda"><h1>Opções</h1><button class="ajudaBtn" data-ajuda="opcoes-geral" aria-label="Ajuda: Opções">?</button></div>
+    <header class="telaCabeca">
+      <div class="tituloAjuda"><h1>Opções</h1><button class="ajudaBtn" data-ajuda="opcoes-geral" aria-label="Ajuda: Opções">?</button></div>
+    </header>
     <div class="cartao">
       <label class="chave"><input type="checkbox" id="optAutoMount"> Montar a unidade automaticamente ao abrir</label>
       <label class="chave"><input type="checkbox" id="optAutoStart"> Iniciar com o Windows (minimizado na bandeja)</label>
@@ -336,22 +412,24 @@
       </select></label>
       <label class="chave"><input type="checkbox" id="optMcp"> Habilitar servidor MCP (linha de comando)</label>
       <p class="dica" id="infoPortable"></p>
-      <div class="acoes"><button class="prim" id="btSalvarOpc">Salvar</button><button class="sec" id="btLimparPrevias">Limpar cache de carregamento</button></div>
+      <div class="acoes"><button class="btn prim" id="btSalvarOpc">Salvar</button><button class="btn sec" id="btLimparPrevias">Limpar cache de carregamento</button></div>
     </div>
     <div class="cartao">
       <div class="tituloAjuda"><h2>Conta e dados</h2><button class="ajudaBtn" data-ajuda="conta-dados" aria-label="Ajuda: conta e dados">?</button></div>
       <p class="dica">Os arquivos ficam no canal privado <b id="nomeCanal">EliDisk</b>. O índice (nomes e pastas) é salvo também no canal, fixado.</p>
       <div class="acoes">
-        <button class="sec" id="btBackup">Salvar índice no Telegram agora</button>
-        <button class="sec" id="btDados">Abrir pasta de dados</button>
-        <button class="perigo" id="btSair">Sair da conta</button>
+        <button class="btn sec" id="btBackup">Salvar índice no Telegram agora</button>
+        <button class="btn sec" id="btDados">Abrir pasta de dados</button>
+        <button class="btn danger" id="btSair">Sair da conta</button>
       </div>
     </div>
   </section>
 
   <section id="telaRegistro" class="tela oculto">
-    <div class="tituloAjuda"><h1>Registro</h1><button class="ajudaBtn" data-ajuda="registro-tela" aria-label="Ajuda: Registro">?</button></div>
-    <p class="sub">Log inteligente com níveis e áreas. Use os filtros para achar erros rapidamente; o arquivo completo fica em <b>registro.log</b>.</p>
+    <header class="telaCabeca">
+      <div class="tituloAjuda"><h1>Registro</h1><button class="ajudaBtn" data-ajuda="registro-tela" aria-label="Ajuda: Registro">?</button></div>
+      <p class="sub">Log inteligente com níveis e áreas. Use os filtros para achar erros rapidamente; o arquivo completo fica em <b>registro.log</b>.</p>
+    </header>
     <div class="cartao">
       <div class="linha">
         <select id="logNivel">
@@ -372,10 +450,10 @@
           <option value="mcp">MCP</option>
         </select>
         <input id="logBusca" placeholder="Filtrar por texto..." spellcheck="false">
-        <button class="sec" id="btLogAtualizar">Filtrar</button>
-        <button class="sec" id="btLogExportar">Exportar</button>
-        <button class="sec" id="btLogLimpar">Limpar</button>
-        <button class="prim" id="btDiag">Diagnóstico</button>
+        <button class="btn sec" id="btLogAtualizar">Filtrar</button>
+        <button class="btn ghost" id="btLogExportar">Exportar</button>
+        <button class="btn danger" id="btLogLimpar">Limpar</button>
+        <button class="btn prim" id="btDiag">Diagnóstico</button>
       </div>
       <div class="chips" id="logResumo"></div>
       <pre id="log" class="log"></pre>
@@ -384,7 +462,9 @@
   </section>
 
   <section id="telaSobre" class="tela oculto">
-    <div class="tituloAjuda"><h1>Sobre o EliDisk</h1><button class="ajudaBtn" data-ajuda="sobre" aria-label="Ajuda: Sobre o EliDisk">?</button></div>
+    <header class="telaCabeca">
+      <div class="tituloAjuda"><h1>Sobre o EliDisk</h1><button class="ajudaBtn" data-ajuda="sobre" aria-label="Ajuda: Sobre o EliDisk">?</button></div>
+    </header>
     <div class="cartao sobreTopo">
       <img src="icon.png" alt="" class="sobreIcone">
       <div>
@@ -405,9 +485,9 @@
       <h2>Caminhos</h2>
       <p class="dica" id="sobreCaminhos"></p>
       <div class="acoes">
-        <button class="sec" id="btSobreDados">Abrir pasta de dados</button>
-        <button class="sec" id="btSobreRegistro">Abrir registro</button>
-        <button class="prim" id="btSobreDiag">Rodar diagnóstico</button>
+        <button class="btn sec" id="btSobreDados">Abrir pasta de dados</button>
+        <button class="btn sec" id="btSobreRegistro">Abrir registro</button>
+        <button class="btn prim" id="btSobreDiag">Rodar diagnóstico</button>
       </div>
       <div id="sobreDiag" class="diag oculto"></div>
     </div>
@@ -446,12 +526,25 @@
     </div>
   </div>
 
+  <!-- Player de mídia (vídeo/áudio) -->
+  <div id="midiaFundo" class="janelaFundo oculto">
+    <div class="janela janelaMidia" role="dialog" aria-modal="true" aria-labelledby="midiaTitulo">
+      <div class="janelaCabeca">
+        <h2 id="midiaTitulo"></h2>
+        <button class="janelaX" id="midiaX" aria-label="Fechar player">×</button>
+      </div>
+      <div class="janelaCorpo janelaCorpoMidia">
+        <div id="midiaContainer"></div>
+      </div>
+    </div>
+  </div>
+
   <!-- Painel de notificações (sininho) -->
   <div id="fundoNotificacoes" class="fundoNotificacoes oculto">
     <aside class="painelNotificacoes" role="complementary" aria-label="Notificações">
       <div class="notifCabeca">
         <h2>Notificações</h2>
-        <button class="sec" id="btMarcarLidas">Marcar tudo como lido</button>
+        <button class="btn sec sm" id="btMarcarLidas">Marcar tudo como lido</button>
         <button class="janelaX" id="btFecharNotificacoes" aria-label="Fechar notificações">×</button>
       </div>
       <div class="chips" id="notifFiltros">
@@ -466,18 +559,27 @@
   <div id="toast" class="toast oculto"></div>
 </main>
 
-  <footer id="statusBar" class="statusBar">
-    <span class="sbItem"><span id="sbDot" class="sbDot"></span><span id="sbStatus">Desconectado</span></span>
-    <span class="sbSep"></span>
-    <span class="sbItem" id="sbAtiv">Ocioso</span>
-    <span class="sbItem sbTaxa"><canvas id="sbSpark" width="72" height="16"></canvas><span id="sbTaxaTxt">0 B/s</span></span>
-    <span class="sbSpacer"></span>
-    <span class="sbItem" id="sbWinfsp">WinFsp —</span>
-    <span class="sbItem" id="sbRclone">rclone —</span>
-    <span class="sbItem" id="sbMcp">MCP —</span>
-    <span class="sbSep"></span>
-    <span class="sbItem sbVersao"><span id="sbVersao" class="versaoTag"></span> EliDisk</span>
-  </footer>
+<footer id="statusBar" class="statusBar">
+  <span class="sbItem"><span id="sbLed" class="sbLed cinza" title="Status da conexão"></span><span id="sbStatus">Desconectado</span></span>
+  <span class="sbSep"></span>
+  <span class="sbItem sbAtiv" id="sbAtiv">Ocioso</span>
+  <span class="sbItem sbSetaWrap" id="sbSetaDownWrap" title="Download (entrada)">
+    <span class="sbSeta down" id="sbSetaDown"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v14"/><path d="m6 12 6 6 6-6"/></svg></span>
+    <span class="sbTooltip" id="sbSetaDownTip">Download: 0 B/s</span>
+  </span>
+  <span class="sbItem sbSetaWrap" id="sbSetaUpWrap" title="Upload (saída)">
+    <span class="sbSeta up" id="sbSetaUp"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V6"/><path d="m6 12 6-6 6 6"/></svg></span>
+    <span class="sbTooltip" id="sbSetaUpTip">Upload: 0 B/s</span>
+  </span>
+  <span class="sbItem sbTaxa"><canvas id="sbSpark" width="72" height="16"></canvas><span id="sbTaxaTxt">0 B/s</span></span>
+  <span class="sbSpacer"></span>
+  <span class="sbItem sbChip" id="sbWinfsp"><i class="sbChipDot"></i><span class="sbChipTxt">WinFsp —</span></span>
+  <span class="sbItem sbChip" id="sbRclone"><i class="sbChipDot"></i><span class="sbChipTxt">rclone —</span></span>
+  <span class="sbItem sbChip" id="sbMcp"><i class="sbChipDot"></i><span class="sbChipTxt">MCP —</span></span>
+  <span class="sbSep"></span>
+  <span class="sbItem sbVersao"><span id="sbVersao" class="versaoTag"></span> EliDisk</span>
+</footer>
 <script type="module" src="app.js"></script>
+<script src="media-player.js"></script>
 </body>
 </html>

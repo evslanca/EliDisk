@@ -26,6 +26,8 @@ const quando = (t) => (t ? new Date(t).toLocaleString('pt-BR', { dateStyle: 'sho
 
 // ---------- notificações locais + toast do design system ----------
 const notifsLocais = [];
+// Rastreia transferências já notificadas para evitar toasts duplicados.
+const transferenciasNotificadas = new Set();
 function nivelToast(t) {
   if (t === true || t === 'erro') return 'erro';
   if (t === 'aviso' || t === 'info' || t === 'ok') return t;
@@ -204,19 +206,48 @@ let sbAmostras = [];
 let sbUltimoTotal = -1;
 let sbUltimoTs = Date.now();
 function renderStatusBar(s) {
-  const dot = $('sbDot');
-  if (!dot) return;
+  const led = $('sbLed');
+  if (!led) return;
   const rot = { desconectado: 'Desconectado', 'aguardando-qr': 'Aguardando QR', 'aguardando-codigo': 'Aguardando código', 'aguardando-senha': 'Aguardando 2FA', reconectando: 'Reconectando…', conectado: 'Conectado', montado: 'Unidade montada' };
   $('sbStatus').textContent = rot[s.status] || s.status;
-  dot.className = 'sbDot' + (s.status === 'montado' ? ' montado' : s.status === 'conectado' ? ' on' : '');
+
+  // LED de status
+  const isReal = s.user && s.user.mtproto === true;
+  if (s.status === 'conectado' || s.status === 'montado') {
+    led.className = 'sbLed ' + (isReal ? 'verde' : 'amarelo');
+  } else if (s.status === 'reconectando' || s.status === 'aguardando-qr' || s.status === 'aguardando-codigo' || s.status === 'aguardando-senha') {
+    led.className = 'sbLed amarelo';
+  } else {
+    led.className = 'sbLed cinza';
+  }
+
   const ats = s.activity || [];
-  $('sbAtiv').textContent = ats.length ? `${ats.length} transferência(s)` : s.sync && s.sync.rodando ? 'Sincronizando' : 'Ocioso';
+  const trs = s.transferencias || [];
+  const trsRodando = trs.filter((t) => t.status === 'rodando');
+  const enviando = trs.filter((t) => t.direcao === 'enviar' && t.status === 'rodando');
+  const baixando = trs.filter((t) => t.direcao === 'receber' && t.status === 'rodando');
+  $('sbAtiv').textContent = trsRodando.length ? `${trsRodando.length} transferência(s)` : ats.length ? `${ats.length} atividade(s)` : s.sync && s.sync.rodando ? 'Sincronizando' : 'Ocioso';
+
+  // Setas de tráfego
+  const upEl = $('sbSetaUp');
+  const downEl = $('sbSetaDown');
+  const upTip = $('sbSetaUpTip');
+  const downTip = $('sbSetaDownTip');
+  if (upEl && downEl) {
+    const upVel = baixando.reduce((a, t) => a + (t.velocidadeBps || 0), 0);
+    const downVel = enviando.reduce((a, t) => a + (t.velocidadeBps || 0), 0);
+    upEl.className = 'sbSeta up' + (upVel > 0 ? ' ativo' : '');
+    downEl.className = 'sbSeta down' + (downVel > 0 ? ' ativo' : '');
+    if (upTip) upTip.textContent = `Download: ${fmt(upVel)}/s`;
+    if (downTip) downTip.textContent = `Upload: ${fmt(downVel)}/s`;
+  }
+
   $('sbWinfsp').textContent = 'WinFsp ' + (s.winfsp ? 'OK' : 'ausente');
   $('sbRclone').textContent = 'rclone ' + (s.drive && s.drive.rcloneOk ? 'OK' : 'ausente');
   $('sbMcp').textContent = 'MCP ' + (s.mcp && s.mcp.ativo ? 'ativo' : 'off');
   $('sbVersao').textContent = s.versao ? 'v' + s.versao : '';
   const agora = Date.now();
-  const total = ats.reduce((acc, b) => acc + (b.done || 0), 0);
+  const total = trs.reduce((acc, t) => acc + (t.feito || 0), 0) + ats.reduce((acc, b) => acc + (b.done || 0), 0);
   if (sbUltimoTotal < 0) { sbUltimoTotal = total; sbUltimoTs = agora; return; }
   const dt = (agora - sbUltimoTs) / 1000;
   if (dt >= 0.9) {
@@ -395,7 +426,7 @@ const AJUDAS = {
   },
   transferencias: {
     titulo: 'Transferências',
-    html: '<p>Mostra o que está sendo enviado/recebido agora pelo WebDAV local (subir arquivo pela unidade, baixar, montar via rclone), com barra de progresso.</p><p>Se sair do EliDisk durante um envio, o arquivo é retomado na próxima montagem — por isso a saída pede confirmação nesses casos.</p>',
+    html: '<p>Agora os envios e downloads usam o <b>MTProto real</b>, em partes de 512 KB, com barra de progresso, velocidade e botão <b>Cancelar</b>.</p><p>Ao cancelar (ou se a conexão cair), o EliDisk mantém o arquivo <b>.part</b> do download e o diário de partes do envio: ao tentar de novo, continua de onde parou. Limites de velocidade do Telegram (FloodWait) são respeitados automaticamente.</p>',
   },
   winfsp: {
     titulo: 'Por que instalar o WinFsp?',
@@ -624,7 +655,7 @@ function renderAlertas(s) {
     el.querySelector('.alertaIco').textContent = i.ico;
     el.querySelector('b').textContent = i.titulo + '.';
     el.querySelector('.alertaTexto span').textContent = i.texto;
-    if (i.acao) { const b = document.createElement('button'); b.className = 'prim'; b.textContent = i.acaoTexto; b.dataset.acao = i.acao; el.appendChild(b); }
+    if (i.acao) { const b = document.createElement('button'); b.className = 'btn prim sm'; b.textContent = i.acaoTexto; b.dataset.acao = i.acao; el.appendChild(b); }
     const x = document.createElement('button');
     x.className = 'alertaFechar'; x.textContent = '×'; x.title = 'Dispensar por enquanto'; x.dataset.fechar = i.chave;
     el.appendChild(x);
@@ -714,10 +745,79 @@ function render(s) {
   $('infoPrevias').textContent = s.previas ? `Em uso: ${fmt(s.previas.bytes)} (${s.previas.arquivos.toLocaleString('pt-BR')} prévias)` : '';
 
   const at = $('atividade');
-  if (!s.activity.length) at.innerHTML = '<p class="vazio">Nenhuma transferência agora.</p>';
-  else {
+  const trs = s.transferencias || [];
+  const ats = s.activity || [];
+  // Notifica conclusão de transferências (evita duplicados).
+  for (const t of trs) {
+    if ((t.status === 'concluida' || t.status === 'erro') && !transferenciasNotificadas.has(t.id)) {
+      transferenciasNotificadas.add(t.id);
+      if (t.status === 'concluida') {
+        toast(`${t.direcao === 'enviar' ? 'Enviado' : 'Baixado'}: ${t.nome}`, 'ok');
+      } else {
+        toast(`Falha em ${t.nome}: ${t.mensagem}`, 'erro');
+      }
+    }
+  }
+  // Limpa rastreador de IDs que não estão mais na lista (ex.: usuário limpou).
+  for (const id of transferenciasNotificadas) {
+    if (!trs.some((t) => t.id === id)) transferenciasNotificadas.delete(id);
+  }
+  if (!trs.length && !ats.length) {
+    at.innerHTML = '<p class="vazio">Nenhuma transferência agora.</p>';
+  } else {
     at.innerHTML = '';
-    for (const a of s.activity) {
+    for (const t of trs) {
+      const pct = t.total ? Math.min(100, (t.feito / t.total) * 100) : t.status === 'concluida' ? 100 : 0;
+      // Calcula ETA
+      let etaTxt = '';
+      if (t.status === 'rodando' && t.velocidadeBps && t.total > t.feito) {
+        const seg = Math.ceil((t.total - t.feito) / t.velocidadeBps);
+        const m = Math.floor(seg / 60);
+        const s = seg % 60;
+        etaTxt = m > 0 ? `${m}min ${s}s` : `${s}s`;
+      } else if (t.status === 'concluida') {
+        etaTxt = 'Concluído';
+      } else if (t.status === 'cancelada') {
+        etaTxt = 'Cancelado';
+      } else if (t.status === 'erro') {
+        etaTxt = 'Erro';
+      }
+
+      const el = document.createElement('div');
+      el.className = 'transfItem st-' + (t.status || 'rodando');
+      el.innerHTML = `
+        <span class="transfTipo ${t.direcao === 'enviar' ? 'enviando' : 'baixando'}">
+          ${t.direcao === 'enviar' ? '↑ Enviando' : '↓ Baixando'}
+        </span>
+        <span class="transfNome" title="${t.caminhoVirtual || t.nome}">${t.nome}</span>
+        <div class="transfMeta">
+          <div class="transfBarra"><div class="transfBarraFill" style="width:${pct.toFixed(1)}%"></div></div>
+          <span class="transfVelocidade">${fmt(t.feito || 0)} / ${fmt(t.total || 0)}</span>
+          <span class="transfEta">${etaTxt}</span>
+        </div>
+        <div class="transfAcoes"></div>
+      `;
+      const ac = el.querySelector('.transfAcoes');
+      if (t.status === 'rodando') {
+        ac.appendChild(criarBtn('Cancelar', 'sec sm', () => cancelarTransferencia(t.id)));
+        ac.appendChild(criarBtn('', 'ghost sm ico', () => pausarTransferencia(t.id), 'Pausar', 'pause'));
+      } else if (t.retomavel) {
+        ac.appendChild(criarBtn('Retomar', 'prim sm', () => retomarTransferencia(t), null, 'play'));
+        ac.appendChild(criarBtn('', 'ghost sm ico', () => reiniciarTransferencia(t), 'Reiniciar', 'restart'));
+        ac.appendChild(criarBtn('', 'danger sm ico', () => limparTransferencia(t.id), 'Remover', 'delete'));
+      } else {
+        ac.appendChild(criarBtn('', 'danger sm ico', () => limparTransferencia(t.id), 'Remover', 'delete'));
+      }
+      if (t.status === 'erro' && t.mensagem) {
+        const e = document.createElement('div');
+        e.className = 'transfErro';
+        e.textContent = t.mensagem;
+        e.title = t.mensagem;
+        el.appendChild(e);
+      }
+      at.appendChild(el);
+    }
+    for (const a of ats) {
       const pct = a.total ? Math.min(100, (a.done / a.total) * 100) : 0;
       const el = document.createElement('div');
       el.className = 'item';
@@ -832,6 +932,12 @@ async function instalarWinfspUI() {
 }
 $('btWinfsp').onclick = instalarWinfspUI;
 $('btDesmontar').onclick = async () => { if (await chamar($('btDesmontar'), 'desmontar')) toast('Unidade desmontada.', 'ok'); };
+$('btCancelarTudo').onclick = async () => {
+  const trs = estado?.transferencias?.filter(t => t.status === 'rodando') || [];
+  if (!trs.length) { toast('Nenhuma transferência rodando.', 'info'); return; }
+  for (const t of trs) { await chamar(null, 'transferenciaCancelar', t.id); }
+  toast(`${trs.length} transferência(s) cancelada(s).`, 'aviso');
+};
 $('letra').addEventListener('focus', () => api.letras());
 
 // ---------- opções ----------
@@ -908,7 +1014,7 @@ function desenharPastas(lista) {
     row.querySelector('.tag').textContent = p.apagado ? 'canal apagado no Telegram' : p.off ? 'fora da unidade' : `${p.arquivos} arquivo(s) · sincronizada`;
     if (p.off && !p.apagado) {
       const b = document.createElement('button');
-      b.className = 'sec'; b.textContent = 'Trazer de volta';
+      b.className = 'btn sec sm'; b.textContent = 'Trazer de volta';
       b.onclick = async () => { if (await chamar(b, 'reativarPasta', p.chave)) toast('Pasta de volta na unidade. Os arquivos vão aparecendo.'); };
       row.appendChild(b);
     }
@@ -1064,7 +1170,7 @@ function desenharArquivos(r) {
     row.querySelector('.icone').textContent = icone(a.nome);
     row.querySelector('.nomeArq').textContent = a.nome;
     row.querySelector('.nomeArq').title = a.caminho;
-    row.querySelector('.nomeArq').onclick = () => api.arquivoAbrir(a.caminho);
+    row.querySelector('.nomeArq').onclick = () => abrirArquivo(a.caminho, a.nome);
     row.querySelector('.meta').textContent = `${a.tamanhoTexto} · ${quando(a.atualizado)}`;
     for (const t of a.tags || []) {
       const s = document.createElement('span'); s.textContent = t;
@@ -1074,13 +1180,22 @@ function desenharArquivos(r) {
     if (arq.lixeira) {
       ac.appendChild(botaoLinha('Restaurar', () => restaurarItem(a.caminho)));
     } else {
-      ac.appendChild(botaoLinha('Abrir', () => api.arquivoAbrir(a.caminho)));
+      ac.appendChild(botaoLinha('Abrir', () => abrirArquivo(a.caminho, a.nome)));
       ac.appendChild(botaoLinha('Exportar', () => exportarItem(a.caminho)));
+      if (estado && estado.user) {
+        if (!a.msgId) ac.appendChild(botaoLinha('Enviar', () => enviarItem(a.caminho)));
+      }
       ac.appendChild(botaoLinha('Renomear', () => renomearItem(a.caminho, false)));
       ac.appendChild(botaoLinha('Tags', () => editarTags(a)));
       ac.appendChild(botaoLinha(a.favorito ? '★' : '☆', () => favoritar(a.caminho, !a.favorito)));
       ac.appendChild(botaoLinha('Copiar', () => copiarItem(a.caminho)));
       ac.appendChild(botaoLinha('Excluir', () => excluirItem(a, false), true));
+      if (a.msgId) {
+        const marca = document.createElement('span');
+        marca.textContent = 'no Telegram';
+        marca.title = `Mensagem ${a.msgId}`;
+        row.querySelector('.tags').appendChild(marca);
+      }
     }
     ligarSelecao(row, a.caminho);
     if (!arq.lixeira) ligarArrasto(row);
@@ -1088,6 +1203,30 @@ function desenharArquivos(r) {
   }
   atualizarBulk();
   $('arqResumo').textContent = `${r.totalItens || 0} arquivo(s) · ${fmt(r.totalBytes || 0)}${arq.lixeira ? ' na lixeira' : ''}`;
+}
+
+// ---------- abrir arquivo: mídia abre no player do DS; resto abre no sistema ----------
+const EXT_VIDEO = { MP4:1, MKV:1, AVI:1, MOV:1, WEBM:1, M4V:1, OGV:1, WMV:1, FLV:1 };
+const EXT_AUDIO = { MP3:1, WAV:1, FLAC:1, OGG:1, AAC:1, M4A:1, WMA:1, OPUS:1 };
+function webdavUrl(caminho) {
+  const wd = estado && estado.webdav ? estado.webdav : null;
+  if (!wd || !wd.porta) return null;
+  return `http://127.0.0.1:${wd.porta}${caminho}`;
+}
+function abrirArquivo(caminho, nome) {
+  const ext = (nome.split('.').pop() || '').toUpperCase();
+  if (EXT_VIDEO[ext] || EXT_AUDIO[ext]) {
+    const url = webdavUrl(caminho);
+    const token = estado && estado.webdav ? estado.webdav.token : '';
+    if (url && typeof window.abrirMidia === 'function') {
+      window.abrirMidia(url, nome, ext, token);
+      return;
+    }
+    // fallback se não houver WebDAV ou player: abre no sistema
+    api.arquivoAbrir(caminho);
+    return;
+  }
+  api.arquivoAbrir(caminho);
 }
 
 function icone(nome) {
@@ -1099,7 +1238,8 @@ function icone(nome) {
 function botaoLinha(texto, onclick, perigo) {
   const b = document.createElement('button');
   b.textContent = texto;
-  if (perigo) b.className = 'perigo';
+  b.className = 'btn ' + (perigo ? 'danger sm' : 'ghost sm');
+  if (perigo) b.title = 'Excluir item';
   b.onclick = onclick;
   return b;
 }
@@ -1158,6 +1298,64 @@ async function restaurarItem(caminho) {
 async function exportarItem(caminho) {
   const r = await chamar(null, 'arquivoExportar', caminho);
   if (r) toast('Exportado para ' + r);
+}
+async function enviarItem(caminho) {
+  const r = await chamar(null, 'arquivoEnviar', caminho);
+  if (r) toast(r.jaRodando ? 'Este arquivo já está sendo enviado.' : 'Envio iniciado — acompanhe em Transferências.', 'ok');
+}
+async function cancelarTransferencia(id) {
+  if (await chamar(null, 'transferenciaCancelar', id)) {
+    toast('Cancelamento solicitado. O arquivo parcial fica salvo para retomar.', 'aviso');
+  }
+}
+async function limparTransferencia(id) {
+  if (await chamar(null, 'transferenciaLimpar', id)) { if (estado) render(estado); }
+}
+async function retomarTransferencia(t) {
+  // Reusa o mesmo ID e chave para continuar de onde parou.
+  if (t.direcao === 'enviar') {
+    const r = await chamar(null, 'arquivoEnviar', t.caminhoVirtual);
+    if (r) toast(r.jaRodando ? 'Já está enviando.' : 'Retomando envio...', 'ok');
+  } else {
+    const r = await chamar(null, 'arquivoBaixar', t.caminhoVirtual);
+    if (r) toast('Retomando download...', 'ok');
+  }
+}
+async function pausarTransferencia(id) {
+  if (await chamar(null, 'transferenciaCancelar', id)) {
+    toast('Transferência pausada. O progresso fica salvo.', 'aviso');
+  }
+}
+async function reiniciarTransferencia(t) {
+  // Remove e recria a transferência do zero
+  await chamar(null, 'transferenciaLimpar', t.id);
+  if (t.direcao === 'enviar') {
+    const r = await chamar(null, 'arquivoEnviar', t.caminhoVirtual);
+    if (r) toast(r.jaRodando ? 'Já está enviando.' : 'Reiniciando envio...', 'ok');
+  } else {
+    const r = await chamar(null, 'arquivoBaixar', t.caminhoVirtual);
+    if (r) toast('Reiniciando download...', 'ok');
+  }
+}
+// Helper para criar botões do Design System com ícones SVG
+function criarBtn(texto, classes, click, title, ico) {
+  const btn = document.createElement('button');
+  btn.className = 'btn ' + classes;
+  if (ico) {
+    const icos = {
+      pause: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>',
+      play: '<svg class="ico" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>',
+      restart: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M21 21v-5h-5"/></svg>',
+      delete: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>',
+    };
+    btn.innerHTML = icos[ico] || '';
+    if (texto) btn.appendChild(document.createTextNode(' ' + texto));
+  } else {
+    btn.textContent = texto;
+  }
+  if (title) btn.title = title;
+  if (click) btn.onclick = click;
+  return btn;
 }
 async function editarTags(a) {
   const entrada = await pedirTexto({
@@ -1936,6 +2134,9 @@ $('btSobreDiag').onclick = async () => {
   const d = await chamar($('btSobreDiag'), 'diagnostico');
   if (d) { renderDiag($('sobreDiag'), d); $('sobreDiag').classList.remove('oculto'); }
 };
+
+// ---------- exporta utilitários de UI para módulos externos (media-player.js) ----------
+window.__elidisk_ui = { toast, esc };
 
 api.aoMudarEstado(render);
 chamar(null, 'estado').then((s) => s && render(s));

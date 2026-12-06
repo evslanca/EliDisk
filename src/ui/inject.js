@@ -113,6 +113,13 @@
     pastaExcluir: chamar('pastaExcluir'),
     pastaRenomear: chamar('pastaRenomear'),
     lixeiraEsvaziar: chamar('lixeiraEsvaziar'),
+
+    // transferências reais em chunks (item 2)
+    transferenciasListar: chamar('transferenciasListar'),
+    transferenciaCancelar: chamar('transferenciaCancelar'),
+    transferenciaLimpar: chamar('transferenciaLimpar'),
+    arquivoEnviar: chamar('arquivoEnviar'),
+    arquivoBaixar: chamar('arquivoBaixar'),
     categoriasListar: chamar('categoriasListar'),
     categoriaCriar: chamar('categoriaCriar'),
     categoriaExcluir: chamar('categoriaExcluir'),
