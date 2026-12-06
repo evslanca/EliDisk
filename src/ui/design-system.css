@@ -203,6 +203,18 @@ button.feito { box-shadow: 0 0 0 2px var(--ds-ok), 0 6px 16px #00000059 !importa
 .notifItem .notifMeta { display: block; color: var(--ds-suave); font-size: 11px; margin-top: 2px; }
 .notifItem.nova::after { content: "novo"; flex: none; font-size: 10px; font-weight: 800; color: var(--ds-erro); text-transform: uppercase; letter-spacing: .4px; }
 
+/* Cabeçalho de dia no painel de notificações */
+.notifDia {
+  position: sticky; top: 0; z-index: 1;
+  background: var(--ds-painel); border-bottom: 1px solid var(--ds-borda);
+  padding: 6px 10px; font-size: 11px; font-weight: 700;
+  text-transform: uppercase; letter-spacing: .08em; color: var(--ds-suave);
+  margin: 8px -12px 4px; /* compensa padding do container */
+}
+@media (prefers-reduced-motion: reduce) {
+  .notifDia { position: relative; top: auto; }
+}
+
 /* ---------- janela modal (DS) ---------- */
 .janelaFundo {
   position: fixed; inset: 0; z-index: var(--ds-z-modal);

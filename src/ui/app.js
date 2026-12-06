@@ -650,16 +650,41 @@ function renderNotificacoes() {
    .sort((a, b) => b.quando - a.quando).slice(0, 60);
   lista.innerHTML = '';
   if (!itens.length) { lista.innerHTML = renderVazioEstado('notificacoes', 'Nenhuma notificação', 'Todas as notificações aparecem aqui quando houver algo novo.'); return; }
-  const ico = { ok: '✓', erro: '!', aviso: '!', info: 'i' };
+
+  // Agrupar por dia
+  const grupos = new Map();
+  const hoje = new Date(); hoje.setHours(0,0,0,0);
+  const ontem = new Date(hoje); ontem.setDate(ontem.getDate() - 1);
   for (const a of itens) {
-    const b = document.createElement('button');
-    b.className = 'notifItem ' + a.nivel + (a.nova ? ' nova' : '');
-    b.innerHTML = '<span class="notifIco"></span><span class="notifCorpo"><span class="notifMsg"></span><span class="notifMeta"></span></span>';
-    b.querySelector('.notifIco').textContent = ico[a.nivel] || 'i';
-    b.querySelector('.notifMsg').textContent = a.mensagem;
-    b.querySelector('.notifMeta').textContent = `${AREA_ROTULO[a.area] || a.area || 'EliDisk'} · ${quando(a.quando)}`;
-    b.onclick = () => { $('fundoNotificacoes').classList.add('oculto'); irParaAreaNotificacao(a.area); };
-    lista.appendChild(b);
+    const d = new Date(a.quando);
+    d.setHours(0,0,0,0);
+    const key = d.getTime();
+    if (!grupos.has(key)) grupos.set(key, { data: d, itens: [] });
+    grupos.get(key).itens.push(a);
+  }
+
+  const ico = { ok: '✓', erro: '!', aviso: '!', info: 'i' };
+  for (const [, grupo] of grupos) {
+    // Cabeçalho do dia (sticky)
+    const header = document.createElement('div');
+    header.className = 'notifDia';
+    let label;
+    if (grupo.data.getTime() === hoje.getTime()) label = 'Hoje';
+    else if (grupo.data.getTime() === ontem.getTime()) label = 'Ontem';
+    else label = grupo.data.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' });
+    header.textContent = label.charAt(0).toUpperCase() + label.slice(1);
+    lista.appendChild(header);
+
+    for (const a of grupo.itens) {
+      const b = document.createElement('button');
+      b.className = 'notifItem ' + a.nivel + (a.nova ? ' nova' : '');
+      b.innerHTML = '<span class="notifIco"></span><span class="notifCorpo"><span class="notifMsg"></span><span class="notifMeta"></span></span>';
+      b.querySelector('.notifIco').textContent = ico[a.nivel] || 'i';
+      b.querySelector('.notifMsg').textContent = a.mensagem;
+      b.querySelector('.notifMeta').textContent = `${AREA_ROTULO[a.area] || a.area || 'EliDisk'} · ${a.quando ? new Date(a.quando).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : ''}`;
+      b.onclick = () => { $('fundoNotificacoes').classList.add('oculto'); irParaAreaNotificacao(a.area); };
+      lista.appendChild(b);
+    }
   }
 }
 function irParaAreaNotificacao(area) {
